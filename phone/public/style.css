@@ -1,0 +1,26 @@
+:root { --bg:#F3F6FB; --card:#fff; --text:#1B2430; --muted:#5B6878; --accent:#1F62D0; --on:#fff; --line:#DCE3EC; --danger:#B3261E; --r:12px; --size:16px; --font:system-ui,"Segoe UI",Arial,sans-serif; }
+[data-theme=night] { --bg:#14181F; --card:#1E242E; --text:#E8ECF2; --muted:#9FABBB; --accent:#6CA8FF; --on:#0D1420; --line:#323B48; --danger:#FF8A80; color-scheme:dark }
+[data-theme=nature] { --bg:#EEF2E6; --card:#FBFCF6; --text:#26301F; --muted:#5C6750; --accent:#3F6B2E; --line:#D3DBC4; --danger:#9C3B1B; --r:18px }
+[data-theme=kids] { --bg:#FFF4D6; --text:#33235A; --muted:#6A5B8C; --accent:#D42A74; --line:#FFD98A; --r:24px; --size:17px }
+[data-theme=space] { --bg:#130B2B; --card:#22164A; --text:#F1ECFF; --muted:#B6A8DD; --accent:#C39BFF; --on:#1A0F38; --line:#3D2C78; --danger:#FF92A8; --r:20px; color-scheme:dark }
+[data-theme=classic] { --bg:#F6EFDF; --card:#FFFBF0; --text:#33261A; --muted:#6E5C48; --accent:#7A1F2B; --line:#E0D2B4; --danger:#9A2413; --r:3px; --size:17px; --font:David,"Frank Ruehl","Times New Roman",serif }
+[data-theme=contrast] { --bg:#000; --card:#000; --text:#fff; --muted:#fff; --accent:#FFE600; --on:#000; --line:#fff; --danger:#FF9D9D; --r:4px; --size:19px; color-scheme:dark }
+* { box-sizing:border-box } html { background:var(--bg) }
+body { margin:0; background:var(--bg); color:var(--text); font:var(--size)/1.5 var(--font); -webkit-text-size-adjust:100% }
+main { max-width:680px; margin:auto; padding:calc(16px + env(safe-area-inset-top)) 16px calc(90px + env(safe-area-inset-bottom)); display:grid; gap:12px }
+h1 { font-size:1.45em; margin:0 } h2 { font-size:1.08em; margin:0 } p { margin:0 }
+.card { background:var(--card); border:1px solid var(--line); border-radius:var(--r); padding:16px; display:grid; gap:10px; min-width:0 }
+.card.hot { border:2px solid var(--accent) } .muted { color:var(--muted); font-size:.9em } .bad { color:var(--danger) } .center { text-align:center } .on { color:var(--accent); font-weight:600 }
+.row { display:flex; flex-wrap:wrap; gap:8px; align-items:center } .row.top { justify-content:space-between }
+button,input,select { font:inherit; color:inherit; min-height:44px; border-radius:min(var(--r),14px); border:1px solid var(--muted); background:var(--card); padding:6px 14px; max-width:100% }
+button { cursor:pointer } button.main { background:var(--accent); border-color:var(--accent); color:var(--on); font-weight:600 } button.danger { color:var(--danger); border-color:var(--danger) }
+button:disabled { opacity:.5 } :focus-visible { outline:3px solid var(--accent); outline-offset:2px }
+label { display:grid; gap:4px; font-size:.92em; font-weight:600 } label input:not([type=checkbox]),label select { font-weight:400; font-size:1rem; width:100% }
+label.check { display:flex; gap:10px; align-items:center; font-weight:400; font-size:1em; min-height:44px } input[type=checkbox] { width:22px; height:22px; min-height:0; accent-color:var(--accent); flex:none }
+input[dir=ltr] { text-align:left } .day { border-top:1px solid var(--line); padding-top:8px; display:grid; gap:6px } .two { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,1fr); gap:8px } input { min-width:0 } .list { grid-template-columns:minmax(0,1fr) }
+.code { font-size:2em; font-weight:700; letter-spacing:.12em; direction:ltr; text-align:center }
+nav { position:fixed; inset:auto 0 0; background:var(--card); border-top:1px solid var(--line); display:flex; justify-content:center; gap:6px; padding:8px 8px calc(8px + env(safe-area-inset-bottom)) }
+nav button { flex:1; max-width:200px; border-color:transparent } nav button[aria-current] { color:var(--accent); font-weight:700; border-color:var(--accent) }
+.bars { display:grid; grid-template-columns:repeat(7,1fr); gap:6px; align-items:end; height:110px } .bars div { display:grid; align-content:end; height:100%; text-align:center; font-size:.72em; color:var(--muted) } .bars i { display:block; background:var(--accent); border-radius:4px 4px 0 0; min-height:2px }
+.list { display:grid; gap:4px } .list > div { display:flex; justify-content:space-between; gap:12px } bdi { overflow-wrap:anywhere }
+#toast { position:fixed; inset:auto 16px calc(84px + env(safe-area-inset-bottom)); margin:auto; max-width:420px; background:var(--text); color:var(--bg); border-radius:12px; padding:12px 16px; text-align:center; opacity:0; pointer-events:none; transition:opacity .2s } #toast.show { opacity:1 }

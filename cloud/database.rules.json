@@ -1,0 +1,42 @@
+{
+  "rules": {
+    "families": {
+      "$fid": {
+        ".read": "auth != null && (data.child('parents/' + auth.uid).exists() || data.child('devices/' + auth.uid).exists())",
+        ".write": "auth != null && auth.token.firebase.sign_in_provider === 'google.com' && !data.exists() && newData.child('parents/' + auth.uid).exists() && !newData.child('devices').exists()",
+        "name": { ".write": "auth != null && data.parent().child('parents/' + auth.uid).exists()", ".validate": "newData.isString() && newData.val().length <= 60" },
+        "live": {
+          ".write": "auth != null && (data.parent().child('parents/' + auth.uid).exists() || data.parent().child('devices/' + auth.uid).exists())"
+        },
+        "history": {
+          ".write": "auth != null && (data.parent().child('parents/' + auth.uid).exists() || data.parent().child('devices/' + auth.uid).exists())"
+        },
+        "audit": {
+          ".write": "auth != null && (data.parent().child('parents/' + auth.uid).exists() || data.parent().child('devices/' + auth.uid).exists())"
+        },
+        "parents": {
+          "$uid": {
+            ".write": "auth != null && auth.token.firebase.sign_in_provider === 'google.com' && ((data.parent().child(auth.uid).exists() && !newData.exists()) || ($uid === auth.uid && root.child('joinCodes/' + newData.child('code').val() + '/fid').val() === $fid && root.child('joinCodes/' + newData.child('code').val() + '/kind').val() === 'parent' && root.child('joinCodes/' + newData.child('code').val() + '/exp').val() > now))",
+            ".validate": "newData.hasChild('email')"
+          }
+        },
+        "devices": {
+          "$uid": {
+            ".write": "auth != null && ((!newData.exists() && (data.parent().parent().child('parents/' + auth.uid).exists() || $uid === auth.uid)) || ($uid === auth.uid && root.child('joinCodes/' + newData.child('code').val() + '/fid').val() === $fid && root.child('joinCodes/' + newData.child('code').val() + '/kind').val() === 'device' && root.child('joinCodes/' + newData.child('code').val() + '/exp').val() > now))",
+            ".validate": "newData.child('name').isString() && newData.child('name').val().length <= 60"
+          }
+        }
+      }
+    },
+    "userFamilies": {
+      "$uid": { ".read": "auth != null && auth.uid === $uid", ".write": "auth != null && auth.uid === $uid" }
+    },
+    "joinCodes": {
+      "$code": {
+        ".read": "auth != null",
+        ".write": "auth != null && ((!data.exists() && root.child('families/' + newData.child('fid').val() + '/parents/' + auth.uid).exists()) || (data.exists() && !newData.exists()))",
+        ".validate": "$code.length >= 8 && newData.hasChildren(['fid', 'kind', 'exp']) && newData.child('exp').val() <= now + 900000 && (newData.child('kind').val() === 'device' || newData.child('kind').val() === 'parent')"
+      }
+    }
+  }
+}

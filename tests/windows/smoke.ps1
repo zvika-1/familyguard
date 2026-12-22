@@ -1,0 +1,127 @@
+﻿# בדיקה על Windows אמיתי (מכונת GitHub בלבד!): התקנה, מסך כניסה, אכיפה על ילד שנכנס, הסרה.
+if (-not $env:GITHUB_ACTIONS) { throw 'הבדיקה משנה חשבונות וחומת אש. מריצים אותה רק ב-GitHub Actions' }
+$ErrorActionPreference = 'Stop'
+$script:bad = 0
+function Check($ok, $what) { if ($ok) { "ok   $what" } else { "FAIL $what"; $script:bad++ } }
+function WaitFor($sec, [scriptblock]$c) { for ($i = 0; $i -lt $sec; $i++) { if (& $c) { return $true }; Start-Sleep 1 }; $false }
+$sendCode = @'
+function Send($o) {
+  $p = [IO.Pipes.NamedPipeClientStream]::new('.', 'FamilyGuard', 'InOut'); $p.Connect(8000)
+  $b = [Text.Encoding]::UTF8.GetBytes(($o | ConvertTo-Json -Depth 9 -Compress) + "`n"); $p.Write($b, 0, $b.Length)
+  $r = [IO.StreamReader]::new($p, [Text.Encoding]::UTF8).ReadLine(); $p.Dispose(); $r | ConvertFrom-Json
+}
+'@
+Invoke-Expression $sendCode
+function Parent($h) { $h.Password = 'secret1'; Send $h }
+
+$i = Start-Process dist\FamilyGuard-Setup.exe '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=install.log' -Wait -PassThru
+Check ($i.ExitCode -eq 0) 'installer'
+Check (WaitFor 15 { (Get-Service FamilyGuard).Status -eq 'Running' }) 'service running'
+Start-Sleep 3
+Check (-not ("$(icacls "$env:ProgramData\FamilyGuard")" -match 'Users')) 'data folder closed to children'
+$s = (Send @{ Cmd = 'status' }).Status
+Check ($s.NeedsSetup -and $s.IsAdmin -and -not $s.NeedsLogin) 'fresh install waits for setup, locks nothing'
+$r = Send @{ Cmd = 'setup'; NewPassword = 'secret1' }; Check ($r.Ok) "setup $($r.Error)"
+Check (-not (Send @{ Cmd = 'status' }).Status.NeedsLogin) 'parent stays signed in after setup'
+# בלי זה מסך כבוי במכונת הבדיקה היה מוציא אותנו באמצע
+Check (Parent @{ Cmd = 'away'; On = $false }).Ok 'sleep setting saved'
+Check (-not (Send @{ Cmd = 'view'; Password = 'wrong' }).Ok) 'wrong parent password refused'
+$rules = @{ DisplayName = 'Dan'; Id = 'dan'; Apps = @(@{ Exe = 'notepad.exe' }, @{ Exe = 'fgtest.exe'; DailyMinutes = 0 }) }
+$r = Parent @{ Cmd = 'saveuser'; NewPassword = '1111'; User = $rules }; Check ($r.Ok) "add child $($r.Error)"
+$r = Parent @{ Cmd = 'saveuser'; NewPassword = '2222'; User = @{ DisplayName = 'Noa'; Id = 'noa'; InternetEnabled = $false } }; Check ($r.Ok) "add second child $($r.Error)"
+$r = Parent @{ Cmd = 'saveuser'; User = @{ DisplayName = 'Guest'; Id = 'guest'; Role = 'Guest' } }; Check ($r.Ok) "add guest $($r.Error)"
+$r = Parent @{ Cmd = 'familyaccount'; Value = 'fgfam' }; Check ($r.Ok) "create family Windows account $($r.Error)"
+Check (-not ((net localgroup Administrators) -match 'fgfam')) 'family account is not admin'
+
+# חשבון המשפחה נכנס בהתחברות נפרדת (RDP מקומי, שדורש סיסמה, ולכן קובעים אחת לבדיקה בלבד)
+$pw = 'Kid-Pass-2931!'; net user fgfam $pw | Out-Null; net localgroup 'Remote Desktop Users' fgfam /add | Out-Null
+$ts = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
+Set-ItemProperty $ts fDenyTSConnections 0; Set-ItemProperty "$ts\WinStations\RDP-Tcp" UserAuthentication 0
+New-Item 'HKCU:\Software\Microsoft\Terminal Server Client' -Force | Out-Null
+Set-ItemProperty 'HKCU:\Software\Microsoft\Terminal Server Client' AuthenticationLevelOverride 0 -Type DWord
+cmdkey /generic:TERMSRV/127.0.0.2 /user:fgfam "/pass:$pw" | Out-Null
+New-Item C:\fgtmp -ItemType Directory -Force | Out-Null; icacls C:\fgtmp /grant 'fgfam:(OI)(CI)M' | Out-Null
+'fgtest', 'fgfree' | ForEach-Object { Copy-Item "$env:SystemRoot\System32\PING.EXE" "C:\fgtmp\$_.exe" }
+$rdp = Start-Process mstsc '/v:127.0.0.2 /w:1280 /h:800' -PassThru
+function KidActive { [bool]((query user 2>$null) -match 'fgfam.*\sActive\s') }
+function KidProc($n) { [bool](Get-Process $n -IncludeUserName -ErrorAction SilentlyContinue | Where-Object UserName -like '*\fgfam') }
+Check (WaitFor 60 { KidActive }) 'family account in Windows'
+Check (WaitFor 45 { KidProc 'FamilyGuard.App' }) 'app starts by itself'
+
+function KidRun($name, $exe, $arg) {
+  $act = if ($arg) { New-ScheduledTaskAction -Execute $exe -Argument $arg } else { New-ScheduledTaskAction -Execute $exe }
+  Register-ScheduledTask $name -Action $act -Principal (New-ScheduledTaskPrincipal -UserId fgfam -LogonType Interactive) -Force | Out-Null
+  Start-ScheduledTask $name
+}
+# מריץ קוד בתוך ההתחברות של הילד. השירות מזהה את המסך לפי Windows, ולכן אי אפשר להתחזות אליו מכאן
+function KidDo([string]$code) {
+  $out = "C:\fgtmp\out-$([guid]::NewGuid().ToString('N')).json"
+  Set-Content C:\fgtmp\do.ps1 -Encoding UTF8 ($sendCode + "`n" + '$r = & { ' + $code + ' }' + "`n" + '($r | ConvertTo-Json -Depth 9) | Set-Content "' + $out + '.tmp" -Encoding UTF8; Move-Item "' + $out + '.tmp" "' + $out + '"')
+  KidRun 'fgdo' 'powershell.exe' '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File C:\fgtmp\do.ps1'
+  if (-not (WaitFor 40 { Test-Path $out })) { "note: no answer for $code" | Out-Host; return }
+  Get-Content $out -Raw -Encoding UTF8 | ConvertFrom-Json
+}
+function KidStatus { (KidDo 'Send @{ Cmd = "status" }').Status }
+function Shot($n) {
+  KidDo ('Add-Type -A System.Windows.Forms,System.Drawing; $b = [Windows.Forms.SystemInformation]::VirtualScreen; $m = New-Object Drawing.Bitmap $b.Width, $b.Height; $g = [Drawing.Graphics]::FromImage($m); $g.CopyFromScreen($b.X, $b.Y, 0, 0, $m.Size); $m.Save("C:\fgtmp\' + $n + '.png"); 1') | Out-Null
+  Copy-Item "C:\fgtmp\$n.png" shots\ -ErrorAction SilentlyContinue
+}
+# כמה מתוך 9 נקודות על המסך מכוסות בחלון של Family Guard (פינות, קצוות, מרכז, שורת המשימות)
+function Covered {
+  (KidDo 'Add-Type -A System.Windows.Forms; Add-Type -Name U -Namespace W -MemberDefinition ''[DllImport("user32")] public static extern IntPtr WindowFromPoint(long p); [DllImport("user32")] public static extern int GetWindowThreadProcessId(IntPtr h, out int pid); [DllImport("user32")] public static extern bool SetProcessDPIAware();''; [void][W.U]::SetProcessDPIAware(); $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $n = 0; foreach ($x in 3, [int]($b.Width/2), ($b.Width-4)) { foreach ($y in 3, [int]($b.Height/2), ($b.Height-4)) { $id = 0; [void][W.U]::GetWindowThreadProcessId([W.U]::WindowFromPoint(([long]$y -shl 32) -bor $x), [ref]$id); if ((Get-Process -Id $id).ProcessName -eq "FamilyGuard.App") { $n++ } } }; @{ n = $n; size = "$($b.Width)x$($b.Height)" }')
+}
+$cred = [pscredential]::new('fgfam', (ConvertTo-SecureString $pw -AsPlainText -Force))
+function KidWeb { (Start-Process "$env:SystemRoot\System32\curl.exe" '-s -m 10 --retry 2 --retry-all-errors -o NUL https://www.microsoft.com' -Credential $cred -WorkingDirectory C:\ -Wait -PassThru).ExitCode -eq 0 }
+$sid = (Get-LocalUser fgfam).SID.Value
+function TaskMgrOff { (Get-ItemProperty "Registry::HKEY_USERS\$sid\Software\Microsoft\Windows\CurrentVersion\Policies\System" -ErrorAction SilentlyContinue).DisableTaskMgr -eq 1 }
+
+$st = KidStatus; Check ($st.NeedsLogin) 'login screen shown'; Check ("$($st.LoginUsers.Name)" -eq 'Dan Noa Guest') "users to choose: $($st.LoginUsers.Name)"
+Start-Sleep 5; Shot 'windows-login'
+$v = Covered; Check ($v.n -eq 9) "login screen covers everything ($($v.n)/9, $($v.size))"
+Check (-not (KidWeb)) 'no internet before login'; Check (TaskMgrOff) 'task manager blocked'
+Get-Process FamilyGuard.App -IncludeUserName | Where-Object UserName -like '*\fgfam' | Stop-Process -Force
+Check (WaitFor 25 { KidProc 'FamilyGuard.App' }) 'login screen comes back after being killed'
+$rs = Get-NetFirewallRule -DisplayName 'FamilyGuard-*'; $users = ($rs | Get-NetFirewallSecurityFilter).LocalUser
+Check ("$users" -match $sid -and @($rs).Count -eq 1) 'block rule names only the family account'
+$codes = 'www.microsoft.com', 'github.com', 'www.bing.com', 'github.com' | ForEach-Object { curl.exe -s -m 10 -o NUL "https://$_"; $LASTEXITCODE }
+Check (@($codes | Where-Object { $_ -eq 0 }).Count -ge 3) "parent stays online ($codes)"
+
+Check (-not (KidDo 'Send @{ Cmd = "login"; UserId = "dan"; Password = "0000" }').Ok) 'wrong child password refused'
+Check (KidDo 'Send @{ Cmd = "login"; UserId = "dan"; Password = "1111" }').Ok 'child signs in'
+Check (WaitFor 6 { KidWeb }) 'child online'; Shot 'windows-child'
+$v = Covered; Check ($null -ne $v -and $v.n -eq 0) "desktop is free for the child ($($v.n)/9)"
+KidRun 'fg1' 'notepad.exe'; KidRun 'fg2' 'C:\fgtmp\fgtest.exe' '-n 600 127.0.0.1'; KidRun 'fg3' 'C:\fgtmp\fgfree.exe' '-n 600 127.0.0.1'
+Check (WaitFor 10 { KidProc 'fgfree' }) 'allowed program opens'; Start-Sleep 8
+Check (-not (KidProc 'notepad')) 'blocked program closed'; Check (-not (KidProc 'fgtest')) 'program over its limit closed'; Check (KidProc 'fgfree') 'other program left alone'
+Start-Sleep 5
+$state = (Parent @{ Cmd = 'view' }).Parent.State
+$state.Audit | ForEach-Object { "audit: $($_.User) $($_.Text)" }
+Check ([bool]($state.Audit | Where-Object Text -match 'notepad') -and [bool]($state.Audit | Where-Object Text -match 'fgtest')) 'both programs were really caught'
+$day = $state.Usage.dan.PSObject.Properties.Value
+Check ($day.Minutes -gt 0 -and $day.Apps.'fgfree.exe' -gt 0) "time and programs recorded ($($day.Minutes))"
+
+Parent @{ Cmd = 'lock'; UserId = 'dan'; Minutes = 10 } | Out-Null; Start-Sleep 5
+$st = KidStatus; Check ($st.NeedsLogin -and $st.LoginMessage) 'time up: back to login screen'; Start-Sleep 3; Shot 'windows-timeup'
+$v = Covered; Check ($v.n -eq 9) "covered again over open programs ($($v.n)/9)"
+Check (KidActive) 'Windows itself stays signed in'; Check (KidProc 'fgfree') 'open programs survive'; Check (-not (KidWeb)) 'offline again'
+Check ((KidDo 'Send @{ Cmd = "login"; UserId = "dan"; Password = "1111" }').Denied) 'locked child cannot return'
+Check (KidDo 'Send @{ Cmd = "login"; UserId = "noa"; Password = "2222" }').Ok 'other child signs in on the same Windows account'
+Check (-not (KidWeb)) 'her own rule applies: no internet'
+KidDo 'Send @{ Cmd = "logout" }' | Out-Null; Check (KidDo 'Send @{ Cmd = "login"; UserId = "guest" }').Ok 'guest signs in without password'
+Check (-not (KidDo 'Send @{ Cmd = "view"; Password = "1111" }').Ok) 'child cannot open parent settings'
+
+Restart-Service FamilyGuard
+Check (WaitFor 10 { try { (Send @{ Cmd = 'login'; UserId = 'parent'; Password = 'secret1' }).Ok } catch { $false } }) 'settings survive restart, parent signs in'
+Check ((KidStatus).NeedsLogin) 'after restart everyone signs in again'
+$log = "$env:ProgramData\FamilyGuard\service.log"; $lines = Get-Content $log -Encoding UTF8; $lines
+Check (-not ($lines -match 'Exception')) 'no errors in service log'
+
+$rdp | Stop-Process -ErrorAction SilentlyContinue; logoff ((query user 2>$null) -match 'fgfam' -replace '.*fgfam\s+(\S+\s+)??(\d+)\s.*', '$2') 2>$null; Start-Sleep 8
+Start-Process "$env:ProgramFiles\FamilyGuard\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES' -Wait; Start-Sleep 5
+Check (-not (Get-Service FamilyGuard -ErrorAction SilentlyContinue)) 'service removed'
+Check (-not (Get-NetFirewallRule -DisplayName 'FamilyGuard-*' -ErrorAction SilentlyContinue)) 'firewall rules removed'
+if (-not (Test-Path "Registry::HKEY_USERS\$sid")) { reg load "HKU\$sid" C:\Users\fgfam\NTUSER.DAT | Out-Null; 'note: checked while signed off' }
+Check (-not (TaskMgrOff)) 'task manager restored'
+if ($script:bad) { throw "$script:bad checks failed" }
+'all checks passed'
+exit 0

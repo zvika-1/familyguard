@@ -1,0 +1,207 @@
+namespace FamilyGuard.Core;
+
+/// <summary>מצב המשפחה במחשב הזה וכל הפעולות עליו. הקורא אחראי לנעילה (lock) ולשמירה.</summary>
+public class Family(FamilyConfig config, FamilyState state)
+{
+    public FamilyConfig Config { get; } = config;
+    public FamilyState State { get; } = state;
+    public readonly Throttle Throttle = new();
+
+    public bool IsSetUp => Config.ParentHash is not null;
+
+    /// <summary>אזור הזמן נקבע בהגדרה הראשונה: משתמש רגיל יכול לשנות אותו ב-Windows וכך "להרוויח" שעות.</summary>
+    public TimeZoneInfo Zone =>
+        TimeZoneInfo.TryFindSystemTimeZoneById(Config.TimeZoneId, out var tz) ? tz : TimeZoneInfo.Local;
+
+    public UserPolicy ById(string? id) =>
+        Config.Users.FirstOrDefault(u => u.Id == id) ?? throw new UserError("המשתמש לא נמצא");
+
+    public string SetUp(string password, DateTimeOffset now)
+    {
+        if (IsSetUp) throw new UserError("התוכנה כבר הוגדרה");
+        SetPassword(password);
+        var code = Passwords.NewRecoveryCode();
+        Config.RecoveryHash = Passwords.Hash(Passwords.NormalizeRecovery(code));
+        Config.TimeZoneId = TimeZoneInfo.Local.Id;
+        Audit("הורה", "ההגדרה הראשונה הושלמה", now);
+        return code;
+    }
+
+    public void SetPassword(string password)
+    {
+        if (password.Length < 6) throw new UserError("סיסמת ההורים צריכה לפחות 6 תווים");
+        Config.ParentHash = Passwords.Hash(password);
+    }
+
+    /// <summary>בודק סיסמת הורה, כולל האטה אחרי ניסיונות כושלים.</summary>
+    public void RequireParent(string? password, string who, DateTimeOffset now) =>
+        Check(password ?? "", Config.ParentHash, "סיסמת ההורים שגויה", who, now);
+
+    /// <summary>שחזור: קוד השחזור מתחלף בכל שימוש.</summary>
+    public string Recover(string? code, string newPassword, string who, DateTimeOffset now)
+    {
+        Check(Passwords.NormalizeRecovery(code ?? ""), Config.RecoveryHash, "קוד השחזור שגוי", who, now);
+        SetPassword(newPassword);
+        var next = Passwords.NewRecoveryCode();
+        Config.RecoveryHash = Passwords.Hash(Passwords.NormalizeRecovery(next));
+        Audit(who, "סיסמת ההורים אופסה בעזרת קוד שחזור", now);
+        return next;
+    }
+
+    void Check(string secret, string? hash, string error, string who, DateTimeOffset now, string? key = null)
+    {
+        key ??= who;
+        var wait = Throttle.Wait(key, now);
+        if (wait > TimeSpan.Zero) throw new UserError($"יותר מדי ניסיונות. נסו שוב בעוד {Math.Ceiling(wait.TotalSeconds)} שניות");
+        if (!Passwords.Verify(secret, hash))
+        {
+            Throttle.Fail(key, now);
+            Audit(who, error, now);
+            throw new UserError(error);
+        }
+        Throttle.Reset(key);
+    }
+
+    public Decision Evaluate(UserPolicy u, DateTimeOffset now) => PolicyEngine.Evaluate(u, State, now, Zone);
+    public string? AppBlockReason(UserPolicy u, string exe, DateTimeOffset now) =>
+        PolicyEngine.AppBlockReason(u, State, exe, now, Zone);
+
+    public string DayOf(DateTimeOffset t) => PolicyEngine.DayKey(TimeZoneInfo.ConvertTime(t, Zone).DateTime);
+
+    DayUsage Today(UserPolicy u, DateTimeOffset now)
+    {
+        if (!State.Usage.TryGetValue(u.Id, out var days)) State.Usage[u.Id] = days = new();
+        var key = PolicyEngine.DayKey(TimeZoneInfo.ConvertTime(now, Zone).DateTime);
+        if (!days.TryGetValue(key, out var d)) days[key] = d = new();
+        return d;
+    }
+
+    public double UsedToday(UserPolicy u, DateTimeOffset now) => PolicyEngine.Usage(State, u.Id, DayOf(now)).Minutes;
+
+    /// <summary>זמן בהשהיה לא נספר במכסה, אבל שימוש בתוכנות כן נרשם בדוח.</summary>
+    public void AddUsage(UserPolicy u, double minutes, IEnumerable<string> apps, DateTimeOffset now)
+    {
+        var d = Today(u, now);
+        if (!Evaluate(u, now).Paused) d.Minutes += minutes;
+        foreach (var a in apps.Select(PolicyEngine.NormalizeExe).Distinct())
+            d.Apps[a] = d.Apps.GetValueOrDefault(a) + minutes;
+    }
+
+    public void Grant(string userId, GrantKind kind, string value, int minutes, DateTimeOffset now)
+    {
+        var u = ById(userId);
+        CheckMinutes(minutes);
+        if (kind == GrantKind.App && string.IsNullOrWhiteSpace(value)) throw new UserError("חסר שם תוכנה");
+        State.Grants.Add(new() { UserId = u.Id, Kind = kind, Value = value, Until = now.AddMinutes(minutes) });
+        State.Requests.RemoveAll(r => r.UserId == u.Id && r.Kind == kind && (kind != GrantKind.App || r.Value == value));
+        Audit(u.DisplayName, $"אושר: {KindName(kind)} {value} ל-{minutes} דקות", now);
+    }
+
+    public void AddRequest(UserPolicy u, GrantKind kind, string value, string reason, DateTimeOffset now)
+    {
+        State.Requests.RemoveAll(r => r.UserId == u.Id && r.Kind == kind);   // בקשה אחת פתוחה מכל סוג
+        State.Requests.Add(new()
+        {
+            UserId = u.Id, UserName = u.DisplayName, Kind = kind, At = now,
+            Value = Cut(value, 100), Reason = Cut(reason, 300)
+        });
+    }
+
+    public void SetOverride(List<Override> list, string userId, int minutes, string what, DateTimeOffset now)
+    {
+        var name = userId == "*" ? "כולם" : ById(userId).DisplayName;
+        list.RemoveAll(o => o.UserId == userId);
+        if (minutes > 0)
+        {
+            CheckMinutes(minutes);
+            list.Add(new() { UserId = userId, Until = now.AddMinutes(minutes) });
+        }
+        Audit(name, minutes > 0 ? $"{what} ל-{minutes} דקות" : $"{what}: בוטל", now);
+    }
+
+    static void CheckMinutes(int m) { if (m is < 1 or > 7 * 1440) throw new UserError("מספר הדקות לא תקין"); }
+
+    /// <summary>password=null משאיר את הסיסמה הקיימת.</summary>
+    public void SaveUser(UserPolicy u, string? password, DateTimeOffset now)
+    {
+        u.DisplayName = u.DisplayName.Trim();
+        if (u.DisplayName.Length is 0 or > 30) throw new UserError("צריך שם, עד 30 תווים");
+        if (Config.Users.Any(o => o.Id != u.Id && o.DisplayName.Equals(u.DisplayName, StringComparison.OrdinalIgnoreCase)))
+            throw new UserError("כבר יש משתמש בשם הזה");
+        foreach (var r in u.Hours.Values.SelectMany(x => x))
+            if (r.Start < 0 || r.End > 1440 || r.Start >= r.End) throw new UserError("טווח שעות לא תקין");
+        if (string.IsNullOrEmpty(password)) password = null;
+        if (password is { Length: < 4 }) throw new UserError("הסיסמה צריכה לפחות 4 תווים");
+        int i = Config.Users.FindIndex(o => o.Id == u.Id);
+        if (i < 0 && password is null && u.Role != Role.Guest) throw new UserError("צריך לקבוע סיסמה. רק לאורח אין סיסמה");
+        if (password is not null) Config.UserHashes[u.Id] = Passwords.Hash(password);
+        if (u.Role == Role.Guest) Config.UserHashes.Remove(u.Id);
+        if (i >= 0) Config.Users[i] = u; else Config.Users.Add(u);
+        Audit(u.DisplayName, i < 0 ? "המשתמש נוסף" : password is null ? "ההגדרות עודכנו" : "ההגדרות והסיסמה עודכנו", now);
+    }
+
+    /// <summary>בודק את הסיסמה של הילד. ההאטה נספרת לכל משתמש בנפרד.</summary>
+    public void CheckUser(UserPolicy u, string? password, DateTimeOffset now)
+    {
+        if (u.Role == Role.Guest) return;
+        if (!Config.UserHashes.TryGetValue(u.Id, out var hash)) throw new UserError("עוד לא נקבעה סיסמה. ההורים צריכים לקבוע אותה בהגדרות");
+        Check(password ?? "", hash, "הסיסמה שגויה", u.DisplayName, now, u.Id);
+    }
+
+    public void RemoveUser(string? id, DateTimeOffset now)
+    {
+        var u = ById(id);
+        Forget(u);
+        Audit(u.DisplayName, "המשתמש הוסר מהניהול", now);
+    }
+
+    public void Forget(UserPolicy u)
+    {
+        Config.Users.Remove(u);
+        Config.UserHashes.Remove(u.Id);
+        State.Usage.Remove(u.Id);
+        State.Requests.RemoveAll(r => r.UserId == u.Id);
+        State.Grants.RemoveAll(g => g.UserId == u.Id);
+        foreach (var l in new[] { State.Pauses, State.Locks, State.NoInternet }) l.RemoveAll(o => o.UserId == u.Id);
+    }
+
+    public void ChangeId(UserPolicy u, string id)
+    {
+        if (Config.UserHashes.Remove(u.Id, out var h)) Config.UserHashes[id] = h;
+        if (State.Usage.Remove(u.Id, out var d)) State.Usage[id] = d;
+        foreach (var g in State.Grants) if (g.UserId == u.Id) g.UserId = id;
+        foreach (var r in State.Requests) if (r.UserId == u.Id) r.UserId = id;
+        foreach (var o in State.Pauses.Concat(State.Locks).Concat(State.NoInternet)) if (o.UserId == u.Id) o.UserId = id;
+        u.Id = id;
+    }
+
+    public void Audit(string user, string text, DateTimeOffset now) =>
+        State.Audit.Add(new() { At = now, User = user, Text = text });
+
+    /// <summary>רושם ביומן אם שעון המחשב הוזז לאחור.</summary>
+    public void GuardClock(DateTimeOffset now)
+    {
+        if (now.AddMinutes(5) < State.LastSeen)
+            Audit("מערכת", "שעון המחשב הוזז לאחור", now);
+        State.LastSeen = now;
+    }
+
+    public void Prune(DateTimeOffset now)
+    {
+        var limit = now.AddDays(-Config.RetentionDays);
+        var key = PolicyEngine.DayKey(TimeZoneInfo.ConvertTime(limit, Zone).DateTime);
+        foreach (var days in State.Usage.Values)
+            foreach (var d in days.Keys.Where(k => string.CompareOrdinal(k, key) < 0).ToList()) days.Remove(d);
+        State.Audit.RemoveAll(a => a.At < limit);
+        State.Requests.RemoveAll(r => r.At < now.AddDays(-1));
+        State.Grants.RemoveAll(g => g.Until < now);
+        foreach (var l in new[] { State.Pauses, State.Locks, State.NoInternet }) l.RemoveAll(o => o.Until < now);
+    }
+
+    public static string KindName(GrantKind k) => k switch
+    { GrantKind.Time => "תוספת זמן", GrantKind.App => "תוכנה", _ => "אינטרנט" };
+    static string Cut(string s, int n) => s.Length <= n ? s : s[..n];
+}
+
+/// <summary>שגיאה שמותר להציג למשתמש כמו שהיא.</summary>
+public class UserError(string message) : Exception(message);

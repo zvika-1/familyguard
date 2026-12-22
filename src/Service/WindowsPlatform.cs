@@ -1,0 +1,142 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Security.Principal;
+using Microsoft.Win32;
+using FamilyGuard.Core;
+namespace FamilyGuard.Service;
+
+class WindowsPlatform(Action<string> log) : IPlatform
+{
+    const string RulePrefix = "FamilyGuard-NoInternet-";
+    static readonly string Win = Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd('\\') + "\\";
+    static readonly string[] SystemDirs = ["System32\\", "SysWOW64\\", "SystemApps\\", "ImmersiveControlPanel\\", "WinSxS\\"];
+    readonly ConcurrentDictionary<string, string?> _original = new(StringComparer.OrdinalIgnoreCase);
+
+    public IReadOnlyList<Session> ActiveSessions() =>
+        Native.ActiveSessionIds().Select(id => (id, user: Native.SessionUser(id))).Where(x => x.user != "")
+            // לא ניתן לבדוק? מתייחסים כמנהל, כדי לא לנעול הורה בטעות
+            .Select(x => new Session(x.id, x.user, Native.IsAdmin(x.user) ?? true, Native.SessionLocked(x.id))).ToList();
+
+    public IReadOnlyList<Proc> Processes(int session)
+    {
+        var list = new List<Proc>();
+        foreach (var p in Process.GetProcesses())
+            using (p)
+            {
+                try
+                {
+                    if (p.SessionId != session) continue;
+                    var path = Native.ProcessPath(p.Id);
+                    if (path is null) { list.Add(new(p.Id, p.ProcessName + ".exe", null, true)); continue; }
+                    bool system = IsSystem(path);
+                    list.Add(new(p.Id, Path.GetFileName(path), system ? null : _original.GetOrAdd(path, Original), system));
+                }
+                catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }  // נסגר בינתיים
+            }
+        return list;
+    }
+
+    static bool IsSystem(string path)
+    {
+        if (path.StartsWith(AppContext.BaseDirectory, StringComparison.OrdinalIgnoreCase)) return true;
+        if (!path.StartsWith(Win, StringComparison.OrdinalIgnoreCase)) return false;
+        var rest = path[Win.Length..];
+        return !rest.Contains('\\') || SystemDirs.Any(d => rest.StartsWith(d, StringComparison.OrdinalIgnoreCase));
+    }
+
+    static string? Original(string path)
+    {
+        try { return FileVersionInfo.GetVersionInfo(path).OriginalFilename; } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    public void Kill(int pid)
+    {
+        try { using var p = Process.GetProcessById(pid); p.Kill(); } catch (ArgumentException) { }   // כבר נסגר
+    }
+
+    public void Disconnect(int session)
+    {
+        if (!Native.WTSDisconnectSession(IntPtr.Zero, session, false)) throw new System.ComponentModel.Win32Exception();
+    }
+
+    public void ShowMessage(int session, string text)
+    {
+        const string title = "Family Guard";
+        // MB_ICONINFORMATION | MB_RTLREADING | MB_RIGHT | MB_TOPMOST
+        Native.WTSSendMessage(IntPtr.Zero, session, title, title.Length * 2, text, text.Length * 2, 0x40 | 0x100000 | 0x80000 | 0x40000, 30, out _, false);
+    }
+
+    /// <summary>כלל בחומת האש של Windows שחל רק על המשתמש הזה. נשאר גם אם השירות נעצר.</summary>
+    public void SetInternetBlocked(string windowsUser, bool blocked)
+    {
+        string sid;
+        try { sid = new NTAccount(Environment.MachineName, windowsUser).Translate(typeof(SecurityIdentifier)).Value; }
+        catch (IdentityNotMappedException) { log($"החשבון {windowsUser} לא קיים"); return; }
+        dynamic policy = Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FwPolicy2", true)!)!;
+        var name = RulePrefix + sid;
+        policy.Rules.Remove(name);                  // לא זורק שגיאה אם הכלל לא קיים
+        if (!blocked) return;
+        dynamic rule = Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FWRule", true)!)!;
+        rule.Name = name;
+        rule.Description = "Family Guard: " + windowsUser;
+        rule.Direction = 2;                         // יוצא
+        rule.Action = 0;                            // חסימה
+        rule.Profiles = int.MaxValue;               // כל סוגי הרשתות
+        rule.LocalUserAuthorizedList = $"D:(A;;CC;;;{sid})";
+        rule.Enabled = true;
+        policy.Rules.Add(rule);
+    }
+
+    static void RemoveAllRules()
+    {
+        dynamic policy = Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FwPolicy2", true)!)!;
+        var names = new List<string>();
+        foreach (dynamic r in policy.Rules) if (r.Name is string n && n.StartsWith(RulePrefix)) names.Add(n);
+        foreach (var n in names) policy.Rules.Remove(n);
+    }
+
+    const string PolicyKey = @"Software\Microsoft\Windows\CurrentVersion\Policies\System", Mark = "FamilyGuard";
+
+    public void SetTaskManagerBlocked(string windowsUser, bool blocked)
+    {
+        var sid = new NTAccount(Environment.MachineName, windowsUser).Translate(typeof(SecurityIdentifier)).Value;
+        using var hive = Registry.Users.OpenSubKey(sid, true);
+        if (hive is not null) TaskManager(hive, blocked);
+    }
+
+    static void TaskManager(RegistryKey hive, bool blocked)
+    {
+        using var k = blocked ? hive.CreateSubKey(PolicyKey) : hive.OpenSubKey(PolicyKey, true);
+        if (blocked) { k!.SetValue("DisableTaskMgr", 1); k.SetValue(Mark, 1); }
+        else if (k?.GetValue(Mark) is not null) { k.DeleteValue("DisableTaskMgr", false); k.DeleteValue(Mark, false); }   // רק מה שאנחנו שינינו
+    }
+
+    /// <summary>מבטל כל שינוי שעשינו ב-Windows. בהסרת התוכנה גם אצל חשבונות שלא מחוברים עכשיו.</summary>
+    public static void UndoAll(bool offlineToo)
+    {
+        RemoveAllRules();
+        foreach (var sid in Registry.Users.GetSubKeyNames().Where(n => n.StartsWith("S-1-5-21-") && !n.EndsWith("_Classes")))
+            using (var hive = Registry.Users.OpenSubKey(sid, true)) if (hive is not null) TaskManager(hive, false);
+        if (!offlineToo) return;
+        using var profiles = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList")!;
+        foreach (var sid in profiles.GetSubKeyNames().Where(n => n.StartsWith("S-1-5-21-") && !Registry.Users.GetSubKeyNames().Contains(n)))
+        {
+            using var p = profiles.OpenSubKey(sid);
+            if (p?.GetValue("ProfileImagePath") is not string dir || !File.Exists(Path.Combine(dir, "NTUSER.DAT"))) continue;
+            const string tmp = "FamilyGuardTmp";
+            if (Reg("load", $"HKU\\{tmp}", Path.Combine(dir, "NTUSER.DAT")) != 0) continue;
+            using (var hive = Registry.Users.OpenSubKey(tmp, true)) if (hive is not null) TaskManager(hive, false);
+            GC.Collect(); GC.WaitForPendingFinalizers();
+            Reg("unload", $"HKU\\{tmp}");
+        }
+    }
+
+    static int Reg(params string[] args)
+    {
+        using var p = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "reg.exe"), args) { CreateNoWindow = true, UseShellExecute = false })!;
+        p.WaitForExit(); return p.ExitCode;
+    }
+
+    public void StartUi(int session) => Native.StartInSession(session, Path.Combine(AppContext.BaseDirectory, "FamilyGuard.App.exe"), "--tray");
+    public void CreateFamilyAccount(string name) => Native.CreateAccount(name);
+}

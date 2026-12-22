@@ -1,0 +1,234 @@
+import { initializeApp } from 'firebase/app';
+import { getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signInWithRedirect, signInWithCredential, signOut, connectAuthEmulator } from 'firebase/auth';
+import { getDatabase, ref, onValue, get, set, update, query, orderByKey, startAt, connectDatabaseEmulator } from 'firebase/database';
+import * as M from './model.js';
+
+const local = ['127.0.0.1', 'localhost'].includes(location.hostname), emu = local && new URLSearchParams(location.search).has('emu');
+const cfg = emu ? { apiKey: 'x', projectId: 'demo-fg', authDomain: 'localhost', databaseURL: 'http://127.0.0.1:9000/?ns=demo-fg-default-rtdb' } : CONFIG;
+const $app = document.getElementById('app');
+const THEMES = { clean: 'נקי', night: 'לילה', nature: 'טבע', kids: 'ילדים', space: 'חלל', classic: 'קלאסי', contrast: 'ניגודיות גבוהה' };
+
+// ---------- תבניות: כל ערך עובר ניקוי, כי ילדים כותבים חלק מהטקסטים ----------
+class Html { constructor(s) { this.s = s; } }
+const esc = (v) => v instanceof Html ? v.s : Array.isArray(v) ? v.map(esc).join('') : v === null || v === undefined || v === false ? '' : String(v).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const h = (s, ...v) => new Html(s.reduce((a, x, i) => a + x + (i < v.length ? esc(v[i]) : ''), ''));
+const btn = (act, text, cls = '', data = {}) => h`<button type="button" class="${cls}" data-act="${act}" ${Object.entries(data).map(([k, v]) => h`data-${k}="${v}" `)}>${text}</button>`;
+const time = (t) => new Date(t).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' });
+
+let toastTimer;
+function toast(text) { const t = document.getElementById('toast'); t.textContent = text; t.className = 'show'; clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.className = ''; }, 3500); }
+function theme(id) { document.documentElement.dataset.theme = id; localStorage.fgTheme = id; document.querySelector('meta[name=theme-color]').content = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(); }
+theme(THEMES[localStorage.fgTheme] ? localStorage.fgTheme : 'clean');
+
+// ---------- מצב ----------
+let auth, db, user = null, fid = null, raw = null, S = null, view = { name: 'home' }, history = null, audit = null, online = true, stop = [];
+const path = (p = '') => `families/${fid}${p && '/' + p}`;
+const live = (values) => update(ref(db, path('live')), values);     // כל הפריטים יחד, או כלום
+const J = JSON.stringify;
+
+function start() {
+  if (!cfg.apiKey) { show(h`<section class="card"><h1>Family Guard</h1><p>האפליקציה עוד לא חוברה ל-Firebase.</p></section>`); return; }
+  const app = initializeApp(cfg); auth = getAuth(app); db = getDatabase(app);
+  if (emu) {
+    connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true }); connectDatabaseEmulator(db, '127.0.0.1', 9000);
+    window.testLogin = (n) => signInWithCredential(auth, GoogleAuthProvider.credential(J({ sub: n, email: `${n}@example.com`, email_verified: true })));
+  }
+  onAuthStateChanged(auth, async (u) => {
+    stop.forEach((f) => f()); stop = []; user = u; fid = raw = S = history = audit = null; view = { name: 'home' };
+    if (!u) return render();
+    stop.push(onValue(ref(db, `userFamilies/${u.uid}`), (s) => {
+      const id = Object.keys(s.val() || {})[0] || null;
+      if (id === fid && id) return;
+      fid = id; if (fid) listen(); else render();
+    }, fail));
+    stop.push(onValue(ref(db, '.info/connected'), (s) => { online = s.val(); document.querySelector('#offline')?.toggleAttribute('hidden', online); }));
+  });
+}
+function listen() {
+  const parts = {}, need = ['name', 'live', 'devices', 'parents'];
+  // רק מה שהמסך צריך; ההיסטוריה והיומן נטענים כשפותחים דוח
+  for (const k of need) stop.push(onValue(ref(db, path(k)), (s) => {
+    parts[k] = s.val(); if (Object.keys(parts).length < need.length) return;
+    raw = { ...parts }; S = M.read(raw);
+    if (view.name === 'home' || (view.name === 'settings' && !document.activeElement?.closest('input,select')) || !$app.dataset.ready) render();
+    const n = S.requests.length; document.title = n ? `(${n}) Family Guard` : 'Family Guard';
+  }, async (e) => { if (/permission/i.test(e.message)) { await set(ref(db, `userFamilies/${user.uid}/${fid}`), null); toast('אין לך יותר גישה למשפחה הזאת'); } else fail(e); }));
+}
+setInterval(() => { if (raw && view.name === 'home') { S = M.read(raw); render(); } }, 30000);   // "מחובר", זמנים שפגו
+
+function fail(e) {
+  console.error(e);
+  toast(/permission/i.test(e.code + e.message) ? 'אין הרשאה לפעולה הזאת' : /network|offline/i.test(e.code + e.message) ? 'אין חיבור לאינטרנט' : e.message || 'משהו השתבש');
+}
+function show(html, nav = false) {
+  $app.dataset.ready = '1';
+  $app.innerHTML = html.s;
+  document.querySelector('nav')?.remove();
+  if (nav) document.body.insertAdjacentHTML('beforeend', h`<nav>${[['home', 'המשפחה'], ['reports', 'דוחות'], ['settings', 'הגדרות']].map(([n, t]) => h`<button type="button" data-act="go" data-to="${n}" ${view.name === n ? new Html('aria-current="page"') : ''}>${t}</button>`)}</nav>`.s);
+}
+function go(name, more = {}) { view = { name, ...more }; render(); scrollTo(0, 0); }
+
+// ---------- מסכים ----------
+function render() {
+  if (!user) return show(h`<section class="card center"><h1>Family Guard להורים</h1><p>אישור בקשות, זמנים וחסימות לכל המחשבים של המשפחה.</p>${btn('login', 'כניסה עם Google', 'main')}<p class="muted">הכניסה להורים בלבד. ילדים נכנסים רק במחשב.</p></section>`);
+  if (!fid) return show(h`<h1>שלום</h1>
+    <section class="card"><h2>משפחה חדשה</h2><label>שם המשפחה<input id="fname" maxlength="60" autocomplete="off"></label>${btn('create', 'יצירת משפחה', 'main')}</section>
+    <section class="card"><h2>הצטרפות להורה השני</h2><p class="muted">בטלפון של ההורה השני: הגדרות, ואז "הוספת הורה".</p><label>קוד<input id="pcode" dir="ltr" autocapitalize="characters" autocomplete="off"></label>${btn('join', 'הצטרפות')}</section>
+    ${btn('logout', 'יציאה מהחשבון')}`);
+  if (!S) return show(h`<p class="center">טוען...</p>`);
+  ({ home, user: editor, reports, settings })[view.name]();
+}
+
+function controls(id, who) {
+  const one = (k, off, on, cls) => S[k][id] ? btn('override', `${on} עד ${time(S[k][id])} · ביטול`, 'main', { k, id, m: 0 }) : btn('override', off, cls, { k, id });
+  return h`<div class="row">${one('pause', 'השהיית חסימות', 'מושהה', '')}${one('nonet', 'ניתוק אינטרנט', 'מנותק', '')}${one('lock', 'נעילה עכשיו', 'נעול', 'danger')}
+    <select aria-label="לכמה זמן, ${who}" data-dur="${id}">${[[30, 'לחצי שעה'], [60, 'לשעה'], [120, 'לשעתיים'], [1440, 'ל-24 שעות']].map(([v, t]) => h`<option value="${v}" ${(durations[id] || 60) == v ? new Html('selected') : ''}>${t}</option>`)}</select></div>`;
+}
+const durations = {};
+
+function home() {
+  const now = new Date(), today = M.dayKey(now);
+  show(h`<div class="row top"><h1>${S.name}</h1><span id="offline" class="bad" hidden>אין חיבור</span></div>
+    ${S.requests.map((q) => h`<section class="card hot"><h2>${q.UserName} מבקש/ת: ${M.KINDS[q.Kind]} <bdi>${q.Value}</bdi></h2><p>${q.Reason || 'בלי הסבר'}</p><p class="muted">${time(q.At)}</p>
+      <div class="row">${[15, 30, 60].map((m) => btn('approve', `${m} דקות`, 'main', { id: q.Id, m }))}${btn('deny', 'דחייה', 'danger', { id: q.Id })}</div></section>`)}
+    ${!S.computers.length && h`<section class="card hot"><h2>עוד לא חובר מחשב</h2><p>התקינו את Family Guard במחשב, ואז הוסיפו אותו כאן.</p>${btn('code', 'הוספת מחשב', 'main', { kind: 'device' })}</section>`}
+    ${S.users.length > 0 && h`<section class="card"><h2>לכל המשפחה</h2>${controls('*', 'כולם')}</section>`}
+    ${S.users.map(({ Policy: p, Hash }) => {
+      const used = S.usage[p.Id]?.[today] || 0, max = p.DailyMinutes?.[now.getDay()], where = S.computers.filter((c) => c.online && c.user.split(', ').includes(p.DisplayName));
+      const extra = S.grants.filter((g) => g.UserId === p.Id);
+      return h`<section class="card"><div class="row top"><h2>${p.DisplayName}${p.Role === 'Guest' ? ' (אורח)' : p.Role === 'Parent' ? ' (בלי הגבלות)' : ''}</h2>${where.length > 0 && h`<span class="on">עכשיו: ${where.map((c) => c.name).join(', ')}</span>`}</div>
+        <p class="muted">היום ${M.dur(used)}${max !== undefined ? ` מתוך ${M.dur(max)}` : ''}${p.InternetEnabled === false ? ' · בלי אינטרנט' : ''}${p.HomeworkMode ? ' · שיעורי בית' : ''}${p.Enabled === false ? ' · ההגבלות כבויות' : ''}</p>
+        ${extra.map((g) => h`<p class="on">אושר: ${M.KINDS[g.Kind]} <bdi>${g.Value}</bdi> עד ${time(g.Until)}</p>`)}
+        ${!Hash && p.Role !== 'Guest' && h`<p class="bad">אין סיסמה, ולכן אי אפשר להיכנס. קבעו אותה בהגדרות.</p>`}
+        ${p.Role !== 'Parent' && h`<div class="row">${[15, 30, 60].map((m) => btn('add', `+${m} דק׳`, '', { id: p.Id, m }))}</div>${controls(p.Id, p.DisplayName)}`}
+        ${btn('edit', 'הגדרות', 'main', { id: p.Id })}</section>`;
+    })}
+    ${btn('edit', 'הוספת ילד או אורח', '', { id: '' })}`, true);
+  document.getElementById('offline').hidden = online;
+}
+
+function editor() {
+  const src = S.users.find((u) => u.Policy.Id === view.id), p = src ? { ...M.emptyPolicy(), ...src.Policy } : M.emptyPolicy(); view.policy = p;
+  const seen = [...new Set(S.users.flatMap((u) => (u.Policy.Apps || []).map((a) => a.Exe)))];
+  show(h`<h1>${src ? p.DisplayName : 'משתמש חדש'}</h1>
+    <section class="card"><label>שם<input id="name" maxlength="30" value="${p.DisplayName}" autocomplete="off"></label>
+      <label>סוג<select id="role">${[['Child', 'ילד/ה'], ['Guest', 'אורח, בלי סיסמה'], ['Parent', 'בלי הגבלות']].map(([v, t]) => h`<option value="${v}" ${p.Role === v ? new Html('selected') : ''}>${t}</option>`)}</select></label>
+      <label id="pwl">${src?.Hash ? 'סיסמה חדשה (ריק = בלי שינוי)' : 'סיסמה, לפחות 4 תווים'}<input id="pw" type="password" autocomplete="new-password"></label>
+      <label class="check"><input type="checkbox" id="enabled" ${p.Enabled ? new Html('checked') : ''}>ההגבלות פעילות</label>
+      <label class="check"><input type="checkbox" id="net" ${p.InternetEnabled ? new Html('checked') : ''}>אינטרנט מותר</label></section>
+    <section class="card"><h2>זמנים</h2><p class="muted">שעות ריקות = כל היום. דקות ריקות = בלי הגבלה. אפשר כמה טווחים עם פסיק.</p>
+      ${M.DAYS.map((d, i) => { const r = p.Hours[i], ok = !r || r.length > 0; return h`<div class="day"><label class="check"><input type="checkbox" id="ok${i}" ${ok ? new Html('checked') : ''}>יום ${d}</label>
+        <div class="two"><label>שעות<input id="hr${i}" dir="ltr" placeholder="15:00-18:00" value="${M.formatHours(r)}"></label><label>דקות<input id="mn${i}" inputmode="numeric" value="${p.DailyMinutes[i] ?? ''}"></label></div></div>`; })}
+      ${btn('copy', 'העתקת יום ראשון לימים שני עד חמישי')}
+      <label>דקות בשבוע, בסך הכול<input id="week" inputmode="numeric" value="${p.WeeklyMinutes ?? ''}"></label></section>
+    <section class="card"><h2>תוכנות</h2><p class="muted">בלי מספר דקות התוכנה חסומה לגמרי.</p><div id="apps" class="list">${p.Apps.map(appRow)}</div>${btn('app', 'הוספת תוכנה')}
+      <datalist id="known">${seen.map((s) => h`<option value="${s}">`)}</datalist></section>
+    <section class="card"><label class="check"><input type="checkbox" id="hw" ${p.HomeworkMode ? new Html('checked') : ''}>מצב שיעורי בית: רק התוכנות האלה נפתחות</label><input id="hwa" dir="ltr" aria-label="תוכנות מותרות בשיעורי בית" placeholder="winword.exe, chrome.exe" value="${p.HomeworkApps.join(', ')}"></section>
+    <p id="err" class="bad" role="alert"></p><div class="row">${btn('save', 'שמירה', 'main')}${btn('go', 'ביטול', '', { to: 'home' })}${src && btn('remove', 'מחיקה', 'danger')}</div>`);
+}
+const appRow = (a) => h`<div class="two app"><input list="known" dir="ltr" aria-label="שם התוכנה" placeholder="game.exe" value="${a.Exe}"><input inputmode="numeric" aria-label="דקות ביום" placeholder="חסום" value="${a.DailyMinutes ?? ''}"></div>`;
+
+async function save() {
+  const v = (id) => document.getElementById(id), err = v('err'), p = structuredClone(view.policy), src = S.users.find((u) => u.Policy.Id === p.Id); err.textContent = '';
+  try {
+    p.DisplayName = v('name').value.trim(); p.Role = v('role').value; p.Enabled = v('enabled').checked; p.InternetEnabled = v('net').checked;
+    if (!p.DisplayName) throw new Error('צריך שם');
+    if (S.users.some((u) => u.Policy.Id !== p.Id && u.Policy.DisplayName === p.DisplayName)) throw new Error('כבר יש משתמש בשם הזה');
+    p.Hours = {}; p.DailyMinutes = {};
+    M.DAYS.forEach((d, i) => {
+      if (!v('ok' + i).checked) { p.Hours[i] = []; return; }
+      const r = M.parseHours(v('hr' + i).value), n = M.number(v('mn' + i).value, 'יום ' + d, 1440);
+      if (r.length) p.Hours[i] = r; if (n !== null) p.DailyMinutes[i] = n;
+    });
+    p.WeeklyMinutes = M.number(v('week').value, 'דקות בשבוע');
+    p.Apps = [...document.querySelectorAll('.app')].map((r) => [...r.querySelectorAll('input')].map((x) => x.value)).filter(([e]) => e.trim()).map(([e, m]) => ({ Exe: M.exe(e), DailyMinutes: M.number(m, e, 1440) }));
+    p.HomeworkMode = v('hw').checked; p.HomeworkApps = v('hwa').value.split(',').map(M.exe).filter(Boolean);
+    const pw = v('pw').value; let Hash = src?.Hash ?? null;
+    if (p.Role === 'Guest') Hash = null;
+    else if (pw) { if (pw.length < 4) throw new Error('הסיסמה צריכה לפחות 4 תווים'); Hash = await M.hashPassword(pw); }
+    else if (!Hash) throw new Error('צריך לקבוע סיסמה. רק לאורח אין סיסמה');
+    await live({ [`users/${p.Id}`]: J({ Policy: p, Hash }) });
+    toast('נשמר, ומתעדכן במחשבים'); go('home');
+  } catch (e) { err.textContent = /permission/i.test(e.message) ? 'אין הרשאה' : e.message; }
+}
+
+async function reports() {
+  if (!history) {
+    show(h`<h1>דוחות</h1><p class="center">טוען...</p>`, true);
+    const from = (k, n) => get(query(ref(db, path(k)), orderByKey(), startAt(M.daysBack(n).at(-1))));
+    try { [history, audit] = (await Promise.all([from('history', 7), from('audit', 3)])).map((s) => s.val() || {}); } catch (e) { fail(e); return; }
+    if (view.name !== 'reports') return;
+  }
+  const days = M.daysBack(7), names = Object.fromEntries(S.computers.map((c) => [c.id, c.name]));
+  const log = Object.values(audit).flatMap((d) => Object.entries(d).flatMap(([dev, es]) => Object.values(es).map((e) => ({ ...M.parse(e), pc: names[dev] || '' })))).sort((a, b) => Date.parse(b.At) - Date.parse(a.At)).slice(0, 100);
+  show(h`<div class="row top"><h1>דוחות</h1>${btn('refresh', 'רענון')}</div><p class="muted">7 הימים האחרונים, מכל המחשבים. המידע נשמר חודשיים.</p>
+    ${S.users.filter((u) => u.Policy.Role !== 'Parent').map(({ Policy: p }) => { const r = M.report(history, p.Id, days), top = Math.max(60, ...r.perDay.map((x) => x.minutes)); return h`<section class="card"><h2>${p.DisplayName}</h2><p>סה״כ ${M.dur(r.total)}</p>
+      <div class="bars" role="img" aria-label="דקות בכל יום">${[...r.perDay].reverse().map((x) => h`<div><span>${Math.round(x.minutes) || ''}</span><i style="height:${Math.round(x.minutes / top * 70)}px"></i><span>${'אבגדהוש'[new Date(x.day + 'T12:00').getDay()]}׳</span></div>`)}</div>
+      <div class="list">${r.apps.slice(0, 10).map(([a, m]) => h`<div><bdi>${a.replace(/\.exe$/, '')}</bdi><span class="muted">${M.dur(m)}</span></div>`)}</div></section>`; })}
+    <section class="card"><h2>יומן</h2><div class="list">${log.map((e) => h`<p class="muted">${new Date(e.At).toLocaleString('he-IL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} ${e.pc} · ${e.User}: ${e.Text}</p>`)}</div></section>`, true);
+}
+
+function settings() {
+  show(h`<h1>הגדרות</h1>
+    <section class="card"><h2>מחשבים</h2>${S.computers.map((c) => h`<div class="row top"><span>${c.name}<br><span class="muted">${c.online ? `מחובר${c.user ? ', ' + c.user : ''}` : c.at ? `לא מחובר מאז ${new Date(c.at).toLocaleString('he-IL', { dateStyle: 'short', timeStyle: 'short' })}` : 'עוד לא התחבר'}</span></span>${btn('unpc', 'הסרה', 'danger', { id: c.id, name: c.name })}</div>`)}
+      ${btn('code', 'הוספת מחשב', 'main', { kind: 'device' })}</section>
+    <section class="card"><h2>הורים</h2>${S.parents.map((p) => h`<div class="row top"><bdi>${p.email}</bdi>${p.id === user.uid ? h`<span class="muted">זה אתם</span>` : btn('unparent', 'הסרה', 'danger', { id: p.id, name: p.email })}</div>`)}${btn('code', 'הוספת הורה', '', { kind: 'parent' })}</section>
+    ${view.code && h`<section class="card hot"><h2>${view.kind === 'device' ? 'קוד לחיבור מחשב' : 'קוד להורה השני'}</h2><p class="code">${view.code.slice(0, 4)}-${view.code.slice(4)}</p><p>${view.kind === 'device' ? 'במחשב: Family Guard, כניסת הורים, הגדרות, "אפליקציית ההורים בטלפון". הקלידו את הקוד.' : 'בטלפון השני: נכנסים עם Google ומקלידים את הקוד בהצטרפות. לתת רק להורה השני!'}</p><p class="muted">בתוקף עד ${time(view.exp)}, לשימוש אחד.</p></section>`}
+    <section class="card"><h2>במחשבים</h2><label>אזהרות לפני סיום הזמן, בדקות<input id="warn" dir="ltr" value="${S.settings.WarnMinutes.join(', ')}"></label>
+      <label>אחרי מצב שינה, מסך כבוי או נעילה<select id="away"><option value="1">חוזרים למסך הכניסה</option><option value="" ${S.settings.SignOutOnAway ? '' : new Html('selected')}>ממשיכים עם המשתמש האחרון</option></select></label>${btn('saveset', 'שמירה', 'main')}</section>
+    <section class="card"><label>ערכת נושא בטלפון<select id="theme">${Object.entries(THEMES).map(([k, t]) => h`<option value="${k}" ${document.documentElement.dataset.theme === k ? new Html('selected') : ''}>${t}</option>`)}</select></label></section>
+    <section class="card"><p class="muted">מחוברים בתור <bdi>${user.email}</bdi></p>${btn('logout', 'יציאה מהחשבון')}</section>`, true);
+}
+
+// ---------- פעולות ----------
+const acts = {
+  async login() {
+    const p = new GoogleAuthProvider(); p.setCustomParameters({ prompt: 'select_account' });
+    try { await signInWithPopup(auth, p); } catch (e) {
+      if (/popup-blocked|not-supported/.test(e.code)) await signInWithRedirect(auth, p);
+      else if (!/popup-closed|cancelled-popup/.test(e.code)) throw e;
+    }
+  },
+  logout: () => signOut(auth),
+  go: (d) => { if (d.to === 'reports') history = null; go(d.to); },
+  refresh: () => { history = null; render(); },
+  async create() {
+    const name = document.getElementById('fname').value.trim(); if (!name) return toast('צריך שם למשפחה');
+    const id = M.newId(); await set(ref(db, `families/${id}`), { name, parents: { [user.uid]: { email: user.email } } }); await set(ref(db, `userFamilies/${user.uid}/${id}`), true);
+  },
+  async join() {
+    const code = M.cleanCode(document.getElementById('pcode').value), c = code.length === 8 && (await get(ref(db, `joinCodes/${code}`))).val();
+    if (!c || c.kind !== 'parent' || c.exp < Date.now()) return toast('הקוד לא נכון או שפג תוקפו');
+    await set(ref(db, `families/${c.fid}/parents/${user.uid}`), { email: user.email, code });
+    await set(ref(db, `userFamilies/${user.uid}/${c.fid}`), true); await set(ref(db, `joinCodes/${code}`), null);
+  },
+  async code(d) {
+    const code = M.newCode(), exp = Date.now() + 10 * 60000;
+    await set(ref(db, `joinCodes/${code}`), { fid, kind: d.kind, exp }); go('settings', { code, exp, kind: d.kind });
+    document.querySelector('.code')?.scrollIntoView({ block: 'center' });
+  },
+  async approve(d) { const q = S.requests.find((x) => x.Id === d.id), g = M.grant(q.UserId, +d.m, q.Kind, q.Value); await live({ [`grants/${g.Id}`]: J(g), [`requests/${q.Id}`]: null }); toast(`אושר ל${q.UserName}`); },
+  async deny(d) { await live({ [`requests/${d.id}`]: null }); toast('נדחה'); },
+  async add(d) { const g = M.grant(d.id, +d.m); await live({ [`grants/${g.Id}`]: J(g) }); toast(`נוספו ${d.m} דקות מעכשיו`); },
+  async override(d) { const m = d.m === '0' ? 0 : durations[d.id] || 60; await live({ [`overrides/${d.k}/${d.id}`]: m ? J(M.override(d.id, m)) : null }); toast(m ? 'בוצע' : 'בוטל'); },
+  edit: (d) => go('user', { id: d.id }),
+  copy: () => { for (let i = 1; i < 5; i++) { for (const k of ['hr', 'mn']) document.getElementById(k + i).value = document.getElementById(k + 0).value; document.getElementById('ok' + i).checked = document.getElementById('ok0').checked; } },
+  app: () => document.getElementById('apps').insertAdjacentHTML('beforeend', appRow({ Exe: '' }).s),
+  save,
+  async remove() { if (!confirm(`למחוק את ${view.policy.DisplayName} מכל המחשבים?`)) return; await live({ [`users/${view.policy.Id}`]: null }); toast('נמחק'); go('home'); },
+  async unpc(d) { if (!confirm(`להסיר את "${d.name}"? ההגבלות האחרונות יישארו בו, אבל הוא לא יתעדכן יותר.`)) return; await set(ref(db, path(`devices/${d.id}`)), null); await live({ [`status/${d.id}`]: null }); toast('הוסר'); },
+  async unparent(d) { if (confirm(`להסיר את ${d.name} מניהול המשפחה?`)) await set(ref(db, path(`parents/${d.id}`)), null); },
+  async saveset() {
+    const w = document.getElementById('warn').value.split(',').map((s) => s.trim()).filter(Boolean);
+    if (w.some((x) => !/^\d+$/.test(x) || +x < 1 || +x > 120)) return toast('אזהרות: מספרים בין 1 ל-120');
+    await live({ settings: J({ WarnMinutes: [...new Set(w.map(Number))].sort((a, b) => b - a), SignOutOnAway: !!document.getElementById('away').value }) }); toast('נשמר');
+  },
+};
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-act]'); if (!b || b.disabled) return;
+  b.disabled = true; try { await acts[b.dataset.act](b.dataset); } catch (x) { fail(x); } finally { b.disabled = false; }
+});
+document.addEventListener('change', (e) => { if (e.target.id === 'theme') theme(e.target.value); if (e.target.dataset.dur) durations[e.target.dataset.dur] = +e.target.value; });
+
+start();
+if ('serviceWorker' in navigator && !emu) navigator.serviceWorker.register('sw.js');
