@@ -42,11 +42,16 @@ public class Status
     /// <summary>הזמן נגמר והילד נשאר מחובר. מה מותר עכשיו, במילים. null = לא במצב הזה.</summary>
     public string? Limited { get; set; }
     public bool Internet { get; set; } = true;
+    /// <summary>מצב שיעורי בית, במילים. null = כבוי.</summary>
+    public string? Homework { get; set; }
     /// <summary>אף אחד לא נכנס: מציגים את מסך הכניסה מעל הכול.</summary>
     public bool NeedsLogin { get; set; }
     /// <summary>למה חזרנו למסך הכניסה, למשל "הזמן היומי נגמר".</summary>
     public string? LoginMessage { get; set; }
     public List<LoginUser> LoginUsers { get; set; } = new();
+    /// <summary>הילד בחר בעצמו בשיעורי בית, ויכול גם לחזור. HomeworkOffer: יכול לעבור לשיעורי בית.</summary>
+    public bool HomeworkChosen { get; set; }
+    public bool HomeworkOffer { get; set; }
     public bool RequestPending { get; set; }
     public List<int> WarnMinutes { get; set; } = new();
     /// <summary>הודעות חד-פעמיות להצגה, למשל "התוכנה חסומה".</summary>
@@ -59,6 +64,7 @@ public class ParentView
     public List<int> WarnMinutes { get; set; } = new();
     public FamilyState State { get; set; } = new();
     public bool SignOutOnAway { get; set; }
+    public string City { get; set; } = "";
     /// <summary>משתמשים שכבר יש להם סיסמה.</summary>
     public List<string> WithPassword { get; set; } = new();
     /// <summary>חשבון ה-Windows הנוכחי הוא מנהל: ילד שמשתמש בו יכול לעקוף את התוכנה.</summary>
@@ -66,4 +72,4 @@ public class ParentView
     public CloudInfo? Cloud { get; set; }
 }
 
-public record LoginUser(string Id, string Name, bool NeedsPassword);
+public record LoginUser(string Id, string Name, bool NeedsPassword, bool Homework = false);

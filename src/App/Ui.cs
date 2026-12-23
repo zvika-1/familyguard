@@ -54,6 +54,24 @@ static class Ui
             new SelectableTextBlock { Text = code, FlowDirection = FlowDirection.LeftToRight, FontWeight = FontWeight.Bold, TextAlignment = TextAlignment.Center }.Res(TextBlock.FontSizeProperty, "TitleSize"), ok, go);
     }
 
+    /// <summary>מעבר לשיעורי בית ובחזרה. מוצג רק אם ההורים בחרו לזה תוכנות, או כשהמצב דלוק.</summary>
+    public class HomeworkSwitch
+    {
+        readonly TextBlock _on = Text("", "Accent", "SmallSize", true), _err = Text("", "Danger", "SmallSize"); readonly Button _go; bool _chosen;
+        public StackPanel View { get; }
+        public HomeworkSwitch(Controller c)
+        {
+            _go = Button("", async () => { var r = await c.Client.Send(new() { Cmd = "homework", On = !_chosen }); _err.Text = r.Error; await c.Poll(); });
+            View = Col(_on, _go, _err); View.Spacing = 6;
+        }
+        public void OnStatus(Status st)
+        {
+            _chosen = st.HomeworkChosen; _on.Text = st.Homework; _on.IsVisible = st.Homework is not null;
+            _go.IsVisible = st.HomeworkChosen || st.HomeworkOffer; _go.Content = _chosen ? "סיום שיעורי בית" : "מעבר לשיעורי בית";
+            _err.IsVisible = !string.IsNullOrEmpty(_err.Text) && _go.IsVisible; View.IsVisible = _on.IsVisible || _go.IsVisible;
+        }
+    }
+
     /// <summary>טופס הבקשה של הילד. משותף למסך הראשי ולריבוע הקטן.</summary>
     public static Control[] RequestForm(Controller c, double width, Action sent)
     {

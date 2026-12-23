@@ -29,7 +29,7 @@ public static class PolicyEngine
         return Enumerable.Range(0, 7).Sum(i => Usage(s, user, DayKey(start.AddDays(i))).Minutes);
     }
 
-    public static Decision Evaluate(UserPolicy p, FamilyState s, DateTimeOffset now, TimeZoneInfo tz)
+    public static Decision Evaluate(UserPolicy p, FamilyState s, DateTimeOffset now, TimeZoneInfo tz, City? city = null)
     {
         if (p.Role == Role.Parent) return new(true, "", null, true, false);
 
@@ -41,10 +41,10 @@ public static class PolicyEngine
         if (!p.Enabled || Active(s.Pauses, p.Id, now)) return new(true, "", null, !netCut, true);
 
         bool approved = ActiveGrants(s, p.Id, GrantKind.Internet, now).Any();
-        bool net = !netCut && (p.InternetEnabled || approved);
+        bool net = !netCut && ((p.InternetEnabled && !(p.HomeworkMode && p.HomeworkNoInternet)) || approved);
         var local = TimeZoneInfo.ConvertTime(now, tz).DateTime;
 
-        double? left = Remaining(p, s, local, out var reason);
+        double? left = Remaining(p, s, local, tz, city ?? Shabbat.Cities[0], out var reason);
 
         // תוספת זמן שאישר הורה: מותר לפחות עד סוף התוספת
         var extra = ActiveGrants(s, p.Id, GrantKind.Time, now).Select(g => (g.Until - now).TotalMinutes).DefaultIfEmpty(0).Max();
@@ -58,17 +58,18 @@ public static class PolicyEngine
     }
 
     /// <summary>דקות שנותרו לפי שעות ומכסות. null = אין הגבלה.</summary>
-    static double? Remaining(UserPolicy p, FamilyState s, DateTime local, out string reason)
+    static double? Remaining(UserPolicy p, FamilyState s, DateTime local, TimeZoneInfo tz, City city, out string reason)
     {
         reason = "";
         double? left = null;
         int day = HebrewDays.Index(p, local);
 
-        if (UntilHoursEnd(p, local) is { } h)
+        if (UntilHoursEnd(p, local, tz, city) is { } h)
         {
             left = h;
-            if (h <= 0) { reason = "עכשיו מחוץ לשעות המותרות"; return 0; }
+            if (h <= 0) { reason = ClosedReason(p, local, tz, city); return 0; }
         }
+        if (p.FreeHomework) return left;                // שיעורי בית שלא על חשבון הזמן: רק השעות קובעות
         if (p.DailyMinutes.TryGetValue(day, out var daily))
         {
             var r = daily - Usage(s, p.Id, DayKey(local)).Minutes;
@@ -84,17 +85,37 @@ public static class PolicyEngine
         return left;
     }
 
-    /// <summary>דקות עד סוף הרצף המותר, כולל רצף שעובר את חצות. null = אין הגבלת שעות קרובה.</summary>
-    static double? UntilHoursEnd(UserPolicy p, DateTime local)
+    /// <summary>השעות הפתוחות בתאריך הזה, אחרי כניסת שבת וצאת שבת. null = כל היום.</summary>
+    static List<TimeRange>? Open(UserPolicy p, DateTime date, TimeZoneInfo tz, City city)
     {
-        if (p.Hours.Count == 0) return null;
+        var hours = p.Hours.GetValueOrDefault(HebrewDays.Index(p, date));
+        if (Shabbat.Window(p, date, city, tz) is not { } w) return hours;
+        // "שבת סגורה" יחד עם "נפתח אחרי צאת שבת": מוצאי שבת פתוחים
+        if (hours is null || (hours.Count == 0 && w.Start > 0)) hours = [new(0, 1440)];
+        return hours.Select(r => new TimeRange(Math.Max(r.Start, w.Start), Math.Min(r.End, w.End))).Where(r => r.Start < r.End).ToList();
+    }
+
+    static string ClosedReason(UserPolicy p, DateTime local, TimeZoneInfo tz, City city)
+    {
+        double minute = local.TimeOfDay.TotalMinutes;
+        if (Shabbat.Window(p, local.Date, city, tz) is { } w)
+        {
+            if (minute < w.Start && w.Start < 1440) return $"המחשב ייפתח אחרי צאת {(local.DayOfWeek == DayOfWeek.Saturday ? "שבת" : "החג")}, ב-{Shabbat.Clock(w.Start)}";
+            if (minute >= w.End) return $"זמן השימוש לפני {(local.DayOfWeek == DayOfWeek.Friday ? "שבת" : "החג")} נגמר";
+        }
+        return "עכשיו מחוץ לשעות המותרות";
+    }
+
+    /// <summary>דקות עד סוף הרצף המותר, כולל רצף שעובר את חצות. null = אין הגבלת שעות ביממה הקרובה.</summary>
+    static double? UntilHoursEnd(UserPolicy p, DateTime local, TimeZoneInfo tz, City city)
+    {
+        if (p.Hours.Count == 0 && p.ShabbatBefore is null && p.ShabbatAfter is null) return null;
         double total = 0;
         double minute = local.TimeOfDay.TotalMinutes;
-        for (int i = 0; i < 8; i++)
+        for (int i = 0; i < 8 && total < 1440; i++)
         {
-            int day = HebrewDays.Index(p, local.Date.AddDays(i));
             double end = 1440;
-            if (p.Hours.TryGetValue(day, out var ranges))
+            if (Open(p, local.Date.AddDays(i), tz, city) is { } ranges)
             {
                 end = minute;
                 // טווחים צמודים או חופפים נחשבים לרצף אחד
@@ -102,17 +123,17 @@ public static class PolicyEngine
                     if (r.Start <= end && r.End > end) end = r.End;
             }
             total += end - minute;
-            if (end < 1440) return total;
+            if (end < 1440) return total < 1440 ? total : null;
             minute = 0;
         }
         return null;
     }
 
-    public static string? AppBlockReason(UserPolicy p, FamilyState s, string exe, DateTimeOffset now, TimeZoneInfo tz)
+    public static string? AppBlockReason(UserPolicy p, FamilyState s, string exe, DateTimeOffset now, TimeZoneInfo tz, City? city = null)
     {
         if (p.Role == Role.Parent || !p.Enabled || Active(s.Pauses, p.Id, now)) return null;
         if (ActiveGrants(s, p.Id, GrantKind.App, now).Any(g => Same(g.Value, exe))) return null;
-        if (p.TimeUp == TimeUp.Limit && p.TimeUpApps != TimeUpApps.All && Evaluate(p, s, now, tz).Limited
+        if (p.TimeUp == TimeUp.Limit && p.TimeUpApps != TimeUpApps.All && Evaluate(p, s, now, tz, city).Limited
             && p.TimeUpList.Any(a => Same(a, exe)) != (p.TimeUpApps == TimeUpApps.Only)) return "הזמן נגמר";
         if (p.HomeworkMode && !p.HomeworkApps.Any(a => Same(a, exe))) return "מצב שיעורי בית פעיל";
 

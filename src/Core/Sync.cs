@@ -5,13 +5,13 @@ namespace FamilyGuard.Core;
 public static class SyncMap
 {
     public class UserNode { public UserPolicy Policy { get; set; } = new(); public string? Hash { get; set; } }
-    public class SettingsNode { public List<int> WarnMinutes { get; set; } = new(); public bool SignOutOnAway { get; set; } = true; }
+    public class SettingsNode { public List<int> WarnMinutes { get; set; } = new(); public bool SignOutOnAway { get; set; } = true; public string City { get; set; } = Shabbat.DefaultCity; }
 
     public static Dictionary<string, string> Export(Family f)
     {
         var d = new Dictionary<string, string>();
         foreach (var u in f.Config.Users) d["users/" + u.Id] = Json.To(new UserNode { Policy = u, Hash = f.Config.UserHashes.GetValueOrDefault(u.Id) });
-        d["settings"] = Json.To(new SettingsNode { WarnMinutes = f.Config.WarnMinutes, SignOutOnAway = f.Config.SignOutOnAway });
+        d["settings"] = Json.To(new SettingsNode { WarnMinutes = f.Config.WarnMinutes, SignOutOnAway = f.Config.SignOutOnAway, City = f.Config.City });
         foreach (var g in f.State.Grants) d["grants/" + g.Id] = Json.To(g);
         foreach (var r in f.State.Requests) d["requests/" + r.Id] = Json.To(r);
         foreach (var (k, list) in Lists(f)) foreach (var o in list) d[$"overrides/{k}/{o.UserId}"] = Json.To(o);
@@ -39,7 +39,7 @@ public static class SyncMap
     }
 
     static bool Valid(UserPolicy p) =>
-        !string.IsNullOrWhiteSpace(p.DisplayName) && p.TimeUpList is not null && p.Apps is not null && p.HomeworkApps is not null && p.Hours.All(h => h.Key is >= 0 and < 7 && h.Value.All(r => r.Start >= 0 && r.End <= 1440 && r.Start < r.End));
+        !string.IsNullOrWhiteSpace(p.DisplayName) && p.TimeUpList is not null && p.Apps is not null && p.HomeworkApps is not null && p.ShabbatBefore is null or (>= 0 and <= 1440) && p.ShabbatAfter is null or (>= 0 and <= 1440) && p.Hours.All(h => h.Key is >= 0 and < 7 && h.Value.All(r => r.Start >= 0 && r.End <= 1440 && r.Start < r.End));
 
     public static void Import(Family f, string path, string? json)
     {
@@ -56,7 +56,7 @@ public static class SyncMap
             case "settings":
                 if (json is null) break;
                 var s = Json.From<SettingsNode>(json);
-                (f.Config.WarnMinutes, f.Config.SignOutOnAway) = (s.WarnMinutes, s.SignOutOnAway);
+                (f.Config.WarnMinutes, f.Config.SignOutOnAway, f.Config.City) = (s.WarnMinutes, s.SignOutOnAway, Shabbat.Find(s.City).Name);
                 break;
             case "grants": Put(f.State.Grants, g => g.Id == id, json); break;
             case "requests": Put(f.State.Requests, r => r.Id == id, json); break;

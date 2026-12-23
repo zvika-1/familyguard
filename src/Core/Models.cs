@@ -36,6 +36,10 @@ public class UserPolicy
     public int? WeeklyMinutes { get; set; }
     /// <summary>חג לפי ההגדרות של שבת, וערב חג לפי ההגדרות של שישי.</summary>
     public bool HolidaysLikeShabbat { get; set; } = true;
+    /// <summary>ביום שישי השימוש נגמר כך וכך דקות לפני כניסת שבת. null = לא לפי שבת.</summary>
+    public int? ShabbatBefore { get; set; }
+    /// <summary>במוצאי שבת השימוש מתחיל כך וכך דקות אחרי צאת שבת, ועד אז סגור. null = לא לפי שבת.</summary>
+    public int? ShabbatAfter { get; set; }
 
     public TimeUp TimeUp { get; set; } = TimeUp.Lock;
     public bool TimeUpNoInternet { get; set; } = true;
@@ -48,6 +52,14 @@ public class UserPolicy
     /// <summary>מצב שיעורי בית: רק התוכנות שברשימה מותרות.</summary>
     public bool HomeworkMode { get; set; }
     public List<string> HomeworkApps { get; set; } = new();
+    public bool HomeworkNoInternet { get; set; }
+    /// <summary>false = הזמן לא נספר, והמכסה היומית והשבועית לא עוצרות. שעות הפעילות נשארות.</summary>
+    public bool HomeworkCounts { get; set; } = true;
+    [System.Text.Json.Serialization.JsonIgnore] public bool FreeHomework => HomeworkMode && !HomeworkCounts;
+    /// <summary>הילד יכול לבחור בעצמו להיכנס לשיעורי בית: ההורים קבעו לזה תוכנות, והמצב לא דלוק ממילא.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool CanChooseHomework => Role != Role.Parent && Enabled && !HomeworkMode && HomeworkApps.Count > 0;
+    /// <summary>אותן הגדרות, במצב שיעורי בית. לקריאה בלבד.</summary>
+    public UserPolicy InHomework() { var p = (UserPolicy)MemberwiseClone(); p.HomeworkMode = true; return p; }
 }
 
 public class FamilyConfig
@@ -62,6 +74,8 @@ public class FamilyConfig
     public Dictionary<string, string> UserHashes { get; set; } = new();
     /// <summary>אחרי שינה, מסך כבוי או נעילה: true = חוזרים למסך הכניסה, false = ממשיכים עם המשתמש האחרון.</summary>
     public bool SignOutOnAway { get; set; } = true;
+    /// <summary>לפי איזו עיר מחשבים כניסת שבת וצאת שבת.</summary>
+    public string City { get; set; } = Shabbat.DefaultCity;
 }
 
 public class Grant
@@ -103,10 +117,12 @@ public class AuditEntry
 public class DayUsage
 {
     public double Minutes { get; set; }
+    /// <summary>שיעורי בית שלא נספרו בזמן השימוש.</summary>
+    public double Homework { get; set; }
     public Dictionary<string, double> Apps { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public static DayUsage Sum(DayUsage a, DayUsage b)
     {
-        var r = new DayUsage { Minutes = a.Minutes + b.Minutes };
+        var r = new DayUsage { Minutes = a.Minutes + b.Minutes, Homework = a.Homework + b.Homework };
         foreach (var x in a.Apps.Concat(b.Apps)) r.Apps[x.Key] = r.Apps.GetValueOrDefault(x.Key) + x.Value;
         return r;
     }
@@ -123,6 +139,10 @@ public class FamilyState
         if (!OtherUsage.TryGetValue(user, out var days)) OtherUsage[user] = days = new();
         days[day] = days.TryGetValue(day, out var cur) ? DayUsage.Sum(cur, u) : u;
     }
+    /// <summary>שם קובץ ← שם להצגה: מה שמותקן במחשב הזה, במחשבים האחרים, ומה שהופעל כאן.</summary>
+    public Dictionary<string, string> Apps { get; set; } = new();
+    public Dictionary<string, string> OtherApps { get; set; } = new();
+    public Dictionary<string, string> SeenApps { get; set; } = new();
     public List<Grant> Grants { get; set; } = new();
     public List<Override> Pauses { get; set; } = new();
     public List<Override> Locks { get; set; } = new();

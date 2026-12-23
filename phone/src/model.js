@@ -20,6 +20,27 @@ export function dayIndex(p, d = new Date()) {
   if (p.HolidaysLikeShabbat === false || day === 6) return day;
   return isHoliday(noon(0)) ? 6 : isHoliday(noon(1)) ? 5 : day;
 }
+// כניסת שבת וצאת שבת, אותו חישוב כמו ב-src/Core/Shabbat.cs: שם, רוחב, אורך, דקות הדלקה לפני השקיעה
+export const CITIES = [['ירושלים', 31.778, 35.235, 40], ['תל אביב', 32.08, 34.78], ['חיפה', 32.79, 34.99, 30], ['באר שבע', 31.25, 34.79], ['אילת', 29.56, 34.95], ['אריאל', 32.10, 35.17], ['אשדוד', 31.80, 34.65], ['אשקלון', 31.67, 34.57], ['בית שמש', 31.75, 34.99],
+  ['ביתר עילית', 31.70, 35.12], ['בני ברק', 32.08, 34.83], ['דימונה', 31.07, 35.03], ['חדרה', 32.43, 34.92], ['טבריה', 32.79, 35.53], ['מודיעין', 31.90, 35.01], ['נהריה', 33.01, 35.10], ['נתניה', 32.33, 34.86], ['עפולה', 32.61, 35.29], ['פתח תקווה', 32.09, 34.89],
+  ['צפת', 32.97, 35.50], ['קריית שמונה', 33.21, 35.57], ['רחובות', 31.89, 34.81]].map(([name, lat, lon, candles = 20]) => ({ name, lat, lon, candles }));
+export const city = (name) => CITIES.find((c) => c.name === name) || CITIES[0];
+function sunDown(y, mon, d, c, zenith) {
+  const { sin, cos, tan, asin, acos, PI } = Math, R = PI / 180, t = ((Date.UTC(y, mon, d) - Date.UTC(2000, 0, 1)) / 864e5 + 1 / 6) / 36525;
+  const l = (280.46646 + t * 36000.76983) % 360 * R, m = (357.52911 + t * 35999.05029) * R, e = 0.016708634 - t * 0.000042037, om = (125.04 - 1934.136 * t) * R;
+  const sun = l + ((1.914602 - 0.004817 * t) * sin(m) + 0.019993 * sin(2 * m) + 0.000289 * sin(3 * m) - 0.00569 - 0.00478 * sin(om)) * R;
+  const tilt = (23.43929 - 0.0130042 * t + 0.00256 * cos(om)) * R, dec = asin(sin(tilt) * sin(sun)), k = tan(tilt / 2) ** 2;
+  const eq = 4 / R * (k * sin(2 * l) - 2 * e * sin(m) + 4 * e * k * sin(m) * cos(2 * l) - 0.5 * k * k * sin(4 * l) - 1.25 * e * e * sin(2 * m));
+  return 720 - 4 * c.lon - eq + 4 * acos(cos(zenith * R) / (cos(c.lat * R) * cos(dec)) - tan(c.lat * R) * tan(dec)) / R;
+}
+/** בדקות UTC מחצות. */
+export const entryUtc = (d, c) => Math.floor(sunDown(d.getFullYear(), d.getMonth(), d.getDate(), c, 90.833) - c.candles);
+export const exitUtc = (d, c) => Math.ceil(sunDown(d.getFullYear(), d.getMonth(), d.getDate(), c, 98.5));
+export function coming(name, now = new Date()) {
+  const c = city(name), day = (n) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + n), sat = 6 - now.getDay();
+  const at = (d, m) => new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) + m * 60000).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jerusalem' });
+  return `השבת הקרובה ב${c.name}: כניסה ${at(day(sat - 1), entryUtc(day(sat - 1), c))}, יציאה ${at(day(sat), exitUtc(day(sat), c))}`;
+}
 export const newer = (a, b) => { const [x, y] = [a, b].map((v) => v.split('.').map(Number)); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
 
 export const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };
@@ -61,7 +82,8 @@ export function read(fam, now = Date.now()) {
   return {
     name: fam?.name || '',
     users: vals(L.users).filter(([, v]) => v.Policy).map(([, v]) => v).sort((a, b) => (a.Policy.Role === 'Guest') - (b.Policy.Role === 'Guest') || a.Policy.DisplayName.localeCompare(b.Policy.DisplayName, 'he')),
-    settings: { WarnMinutes: [5, 1], SignOutOnAway: true, ...parse(L.settings) },
+    apps: Object.assign({}, ...vals(L.apps).map(([, v]) => v).filter((v) => typeof v === 'object')),
+    settings: { WarnMinutes: [5, 1], SignOutOnAway: true, City: CITIES[0].name, ...parse(L.settings) },
     requests: vals(L.requests).map(([, v]) => v).sort((a, b) => Date.parse(a.At) - Date.parse(b.At)),
     grants: vals(L.grants).map(([, v]) => v).filter(future),
     pause: over('pause'), lock: over('lock'), nonet: over('nonet'), usage,
@@ -70,15 +92,15 @@ export function read(fam, now = Date.now()) {
   };
 }
 
-export const emptyPolicy = () => ({ Id: newId(), DisplayName: '', Role: 'Child', Enabled: true, Theme: 'clean', Hours: {}, DailyMinutes: {}, WeeklyMinutes: null, InternetEnabled: true, Apps: [], HomeworkMode: false, HomeworkApps: [], HolidaysLikeShabbat: true, TimeUp: 'Lock', TimeUpNoInternet: true, TimeUpApps: 'All', TimeUpList: [] });
-export const exes = (s) => [...new Set(s.split(',').map(exe).filter(Boolean))];
+export const emptyPolicy = () => ({ Id: newId(), DisplayName: '', Role: 'Child', Enabled: true, Theme: 'clean', Hours: {}, DailyMinutes: {}, WeeklyMinutes: null, InternetEnabled: true, Apps: [], HomeworkMode: false, HomeworkApps: [], HomeworkNoInternet: false, HomeworkCounts: true, ShabbatBefore: null, ShabbatAfter: null, HolidaysLikeShabbat: true, TimeUp: 'Lock', TimeUpNoInternet: true, TimeUpApps: 'All', TimeUpList: [] });
 export const grant = (UserId, minutes, Kind = 'Time', Value = '') => ({ Id: newId(), UserId, Kind, Value, Until: new Date(Date.now() + minutes * 60000).toISOString() });
 export const override = (UserId, minutes) => ({ UserId, Until: new Date(Date.now() + minutes * 60000).toISOString() });
 
 /** היסטוריה מהענן ← לכל ילד: דקות ליום, ותוכנות מהנפוצה ביותר. */
 export function report(history, userId, days) {
-  const perDay = days.map((d) => { let m = 0; for (const v of Object.values(history?.[d]?.[userId] || {})) m += parse(v)?.Minutes || 0; return { day: d, minutes: m }; });
+  let homework = 0;
+  const perDay = days.map((d) => { let m = 0; for (const v of Object.values(history?.[d]?.[userId] || {})) { m += parse(v)?.Minutes || 0; homework += parse(v)?.Homework || 0; } return { day: d, minutes: m }; });
   const apps = {};
   for (const d of days) for (const v of Object.values(history?.[d]?.[userId] || {})) for (const [a, m] of Object.entries(parse(v)?.Apps || {})) apps[a] = (apps[a] || 0) + m;
-  return { perDay, total: perDay.reduce((s, x) => s + x.minutes, 0), apps: Object.entries(apps).sort((a, b) => b[1] - a[1]) };
+  return { perDay, homework, total: perDay.reduce((s, x) => s + x.minutes, 0), apps: Object.entries(apps).sort((a, b) => b[1] - a[1]) };
 }

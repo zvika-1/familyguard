@@ -57,7 +57,7 @@ public class LoginWindow : CoverWindow
         _choosing = true;
         var tiles = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Center, MaxWidth = 860 };
         int i = 0;
-        foreach (var u in _st.LoginUsers) tiles.Children.Add(Tile(u.Name, Colors[i++ % Colors.Length], () => u.NeedsPassword ? Ask(u) : Enter(u, "", Text(""), null)));
+        foreach (var u in _st.LoginUsers) tiles.Children.Add(Tile(u.Name, Colors[i++ % Colors.Length], () => u.NeedsPassword || u.Homework ? Ask(u) : Enter(u, "", Text(""), null)));
         tiles.Children.Add(Tile("הורים", "#33404F", () => Ask(new(Guard.ParentId, "הורים", true))));
         var title = Title("מי נכנס למחשב?"); title.HorizontalAlignment = HorizontalAlignment.Center;
         var col = Col(title); col.Spacing = 24;
@@ -86,25 +86,29 @@ public class LoginWindow : CoverWindow
         _choosing = false;
         var p = Input("סיסמה", 300, true); var err = Text("", "Danger"); var extra = Col();
         Task Go() => Enter(u, p.Text ?? "", err, extra);
+        var go = Row(Button("כניסה", Go, Look.Primary));
+        if (u.Homework) go.Children.Add(Button("כניסה לשיעורי בית", () => Enter(u, p.Text ?? "", err, extra, true)));
+        go.Children.Add(Button("חזרה", Choose)); foreach (var b in go.Children) b.Margin = new(0, 3, 8, 3);
+        var pass = Field(u.Id == Guard.ParentId ? "סיסמת הורים" : "סיסמה", p); pass.IsVisible = u.NeedsPassword;
         p.KeyDown += async (_, e) => { if (e.Key == Key.Enter) await Go(); };
-        var card = Card(Title(u.Name), Field(u.Id == Guard.ParentId ? "סיסמת הורים" : "סיסמה", p), err, Row(Button("כניסה", Go, Look.Primary), Button("חזרה", Choose)), extra);
+        var card = Card(Title(u.Name), pass, err, go, extra);
         if (u.Id == Guard.ParentId) extra.Children.Add(Button("שכחתי את הסיסמה", Forgot));
         card.Width = 420; _body.Content = card;
         Dispatcher.UIThread.Post(() => p.Focus());
         return Task.CompletedTask;
     }
 
-    async Task Enter(LoginUser u, string pw, TextBlock err, StackPanel? extra)
+    async Task Enter(LoginUser u, string pw, TextBlock err, StackPanel? extra, bool homework = false)
     {
-        var r = await _c.Client.Send(new() { Cmd = "login", UserId = u.Id, Password = pw });
+        var r = await _c.Client.Send(new() { Cmd = "login", UserId = u.Id, Password = pw, On = homework });
         if (r.Ok) { await _c.Poll(); return; }
-        if (r.Denied) { NoTime(u, pw, r.Error!); return; }
+        if (r.Denied) { NoTime(u, pw, r.Error!, homework); return; }
         if (extra is null) { _st.LoginMessage = r.Error; Choose(); }
         err.Text = r.Error;
     }
 
     /// <summary>הסיסמה נכונה אבל אסור להיכנס עכשיו: מבקשים עוד זמן, או שהורה מאשר במקום.</summary>
-    void NoTime(LoginUser u, string pw, string reason)
+    void NoTime(LoginUser u, string pw, string reason, bool homework)
     {
         _choosing = false;
         var why = Input("למה צריך עוד זמן? (לא חובה)", 300); var sent = Text("", "Accent");
@@ -113,7 +117,7 @@ public class LoginWindow : CoverWindow
         {
             var g = await _c.Client.Send(new() { Cmd = "grant", UserId = u.Id, Password = pp.Text, Minutes = m });
             if (!g.Ok) { err.Text = g.Error; pp.Text = ""; return; }
-            await Enter(u, pw, err, null);
+            await Enter(u, pw, err, null, homework);
         }, Look.Primary);
         var col = Col(Card(Title($"{u.Name}, {reason}"), Text("אפשר לבקש מההורים עוד זמן:"), why, sent,
                 Button("שליחת בקשה", async () =>
@@ -123,6 +127,7 @@ public class LoginWindow : CoverWindow
                 })),
             Card(Text("הורה ליד המחשב?", bold: true), pp, err, Row(Add(15), Add(30), Add(60))),
             Button("חזרה", Choose));
+        if (u.Homework && !homework) col.Children.Insert(1, Button("כניסה לשיעורי בית", () => Enter(u, pw, err, null, true), Look.Primary));
         col.Width = 460; _body.Content = col;
     }
 

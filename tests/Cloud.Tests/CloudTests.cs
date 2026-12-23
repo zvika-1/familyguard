@@ -100,6 +100,10 @@ public class SyncTests : CloudBase
         Assert.True(await mom.Write($"families/{fid}/live/users/dan", Json.To(node)));
         await Until(() => a.User("dan")!.DailyMinutes[0] == 90 && b.User("dan")!.DailyMinutes[0] == 90, "phone edit");
 
+        // רשימת התוכנות של כל מחשב מגיעה לשני ולטלפון
+        a.G.SetApps(new() { ["Game.exe"] = "Super Game" }); await Until(() => b.G.Sync(f => f.AppName("game.exe")) == "Super Game", "apps list");
+        Assert.Contains("Super Game", (string)(await mom.Read($"families/{fid}/live/apps/{a.L.Uid}"))!);
+
         // נעילה וביטול מהטלפון
         Assert.True(await mom.Write($"families/{fid}/live/overrides/lock/*", Json.To(new Override { Until = DateTimeOffset.UtcNow.AddHours(1) })));
         await Until(() => !a.G.Sync(f => f.Evaluate(f.ById("dan"), DateTimeOffset.UtcNow)).Allowed && !b.G.Sync(f => f.Evaluate(f.ById("dan"), DateTimeOffset.UtcNow)).Allowed, "lock");
@@ -201,10 +205,13 @@ public class PhoneFormatTests
     [Fact] public void SameHolidaysOnPhoneAndComputer() =>
         Assert.Equal(string.Concat(Enumerable.Range(0, 3653).Select(i => HebrewDays.Index(new(), new DateTime(2026, 1, 1).AddDays(i)))), Node("test/sample.mjs days").Trim());
 
+    [Fact] public void SameShabbatTimesOnPhoneAndComputer() =>
+        Assert.Equal(string.Join("\n", Shabbat.Cities.Select(c => c.Name + ":" + string.Join(",", Enumerable.Range(0, 366).Select(i => new DateTime(2027, 1, 1).AddDays(i)).Select(d => $"{Shabbat.EntryUtc(d, c)}-{Shabbat.ExitUtc(d, c)}")))), Node("test/sample.mjs shabbat").Trim());
+
     static string Node(string args)
     {
         var dir = AppContext.BaseDirectory; while (!Directory.Exists(Path.Combine(dir, "phone"))) dir = Path.GetDirectoryName(dir)!;
-        using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("node", args) { WorkingDirectory = Path.Combine(dir, "phone"), RedirectStandardOutput = true })!;
+        using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("node", args) { WorkingDirectory = Path.Combine(dir, "phone"), RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8 })!;
         return p.StandardOutput.ReadToEnd();
     }
 
@@ -216,7 +223,7 @@ public class PhoneFormatTests
         foreach (var (path, v) in all) Assert.NotNull(SyncMap.Normalize(path, (string)v!));
         var u = Json.From<SyncMap.UserNode>((string)all["users/dan"]!);
         Assert.True(Passwords.Verify("סוד1234", u.Hash)); Assert.False(Passwords.Verify("אחר", u.Hash));
-        Assert.Empty(u.Policy.Hours[6]); Assert.Equal(new TimeRange(900, 1440), u.Policy.Hours[0][0]); Assert.Equal(45, u.Policy.DailyMinutes[0]); Assert.Null(u.Policy.Apps[0].DailyMinutes); Assert.True(u.Policy is { TimeUp: TimeUp.Limit, TimeUpApps: TimeUpApps.Only, HolidaysLikeShabbat: true }); Assert.Equal(["word.exe"], u.Policy.TimeUpList);
+        Assert.Empty(u.Policy.Hours[6]); Assert.Equal(new TimeRange(900, 1440), u.Policy.Hours[0][0]); Assert.Equal(45, u.Policy.DailyMinutes[0]); Assert.Null(u.Policy.Apps[0].DailyMinutes); Assert.True(u.Policy is { TimeUp: TimeUp.Limit, TimeUpApps: TimeUpApps.Only, HolidaysLikeShabbat: true }); Assert.Equal(["word.exe"], u.Policy.TimeUpList); Assert.True(u.Policy is { ShabbatBefore: 30, ShabbatAfter: null, HomeworkCounts: false }); Assert.Equal("חיפה", Json.From<SyncMap.SettingsNode>((string)all["settings"]!).City);
         Assert.Equal(GrantKind.App, Json.From<Grant>((string)all["grants/g1"]!).Kind);
     }
 }

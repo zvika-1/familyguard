@@ -17,7 +17,7 @@ async function phone(name) {
 const post = async (u, b) => (await fetch(u, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) })).json();
 const db = async (path, token, method = 'GET', body) => { const r = await fetch(`http://127.0.0.1:9000/${path}.json?ns=demo-fg-default-rtdb&auth=${token}`, { method, body: body === undefined ? undefined : JSON.stringify(body) }); assert.ok(r.ok, `${method} ${path} ${r.status}`); return r.json(); };
 const until = async (f, what) => { for (let i = 0; i < 40; i++) { const v = await f(); if (v) return v; await new Promise((r) => setTimeout(r, 150)); } assert.fail(what); };
-const shot = (p, n) => shots && p.screenshot({ path: `${shots}/phone-${n}.png`, fullPage: true });
+const shot = (p, n, fullPage = true) => shots && p.screenshot({ path: `${shots}/phone-${n}.png`, fullPage });
 try {
   const mom = await phone('mom');
   await mom.getByLabel('שם המשפחה').fill('משפחת כהן'); await mom.getByText('יצירת משפחה').click();
@@ -28,8 +28,11 @@ try {
   await mom.getByLabel(/סיסמה, לפחות/).fill('1234'); await mom.locator('#hr0').fill('15:00-20:00'); assert.equal(await mom.locator('#hr1').isVisible(), false); await mom.locator('#quota').selectOption('3'); await mom.getByText('שמירה').click(); await mom.getByText('כמה דקות ביום').waitFor();
   await mom.locator('#mn0').fill('90'); await mom.locator('#week').fill('600'); await mom.locator('#ok6').uncheck();
   await mom.locator('#by').selectOption('each'); assert.equal(await mom.locator('#mn3').inputValue(), '90'); await mom.locator('#by').selectOption('group');
-  await mom.locator('#end').selectOption('Limit'); await mom.locator('#endapps').selectOption('Only'); await mom.getByText('שמירה').click(); await mom.getByText('לפחות תוכנה אחת').waitFor(); await mom.locator('#endlist').fill('WinWord');
-  await mom.getByText('הוספת תוכנה').click(); await mom.getByLabel('שם התוכנה').fill('Game'); assert.ok(await mom.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'רוחב העריכה'); await shot(mom, 'editor'); await mom.getByText('שמירה').click();
+  await mom.locator('#end').selectOption('Limit'); await mom.locator('#endapps').selectOption('Only'); await mom.getByText('שמירה').click(); await mom.getByText('לפחות תוכנה אחת').waitFor();
+  const add = async (list, exe) => { await mom.locator(`#l-${list}`).getByText('בחירת תוכנות').click(); await mom.locator('#other').fill(exe); await mom.getByRole('button', { name: 'הוספה', exact: true }).click(); await mom.getByRole('button', { name: 'סיום' }).click(); };
+  await add('end', 'WinWord');
+  await add('apps', 'Game'); await mom.locator('#sbon').check(); await mom.locator('#sb').fill('45'); await mom.locator('#hwcount').uncheck(); await mom.locator('#hwnet').check();
+  assert.ok(await mom.getByRole('button', { name: 'שמירה' }).evaluate((b) => { scrollTo(0, 0); const r = b.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }), 'כפתור השמירה תמיד על המסך'); assert.ok(await mom.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'רוחב העריכה'); await shot(mom, 'editor'); await mom.getByText('שמירה').click();
   await mom.getByRole('heading', { name: 'דן <b>' }).waitFor();                // טקסט של ילד לא הופך ל-HTML
   // מחשב מצטרף עם הקוד
   await mom.getByText('הוספת מחשב').click(); const code = (await mom.locator('.code').textContent()).replace('-', ''); await shot(mom, 'settings');
@@ -37,15 +40,19 @@ try {
   const { fid } = await db('joinCodes/' + code, t); await db(`families/${fid}/devices/${pc.localId}`, t, 'PUT', { name: 'המחשב בסלון', code }); const L = `families/${fid}/live`;
   const [uid, node] = Object.entries(await db(L + '/users', t))[0], dan = JSON.parse(node);
   assert.deepEqual(dan.Policy.Hours, { 0: [{ Start: 900, End: 1200 }], 1: [{ Start: 900, End: 1200 }], 2: [{ Start: 900, End: 1200 }], 3: [{ Start: 900, End: 1200 }], 4: [{ Start: 900, End: 1200 }], 6: [] });
-  assert.equal(dan.Policy.DailyMinutes[4], 90); assert.equal(dan.Policy.WeeklyMinutes, 600); assert.deepEqual([dan.Policy.TimeUp, dan.Policy.TimeUpApps, dan.Policy.TimeUpList], ['Limit', 'Only', ['winword.exe']]); assert.deepEqual(dan.Policy.Apps, [{ Exe: 'game.exe', DailyMinutes: null }]); assert.match(dan.Hash, /^210000\./);
+  assert.equal(dan.Policy.DailyMinutes[4], 90); assert.equal(dan.Policy.WeeklyMinutes, 600); assert.deepEqual([dan.Policy.TimeUp, dan.Policy.TimeUpApps, dan.Policy.TimeUpList], ['Limit', 'Only', ['winword.exe']]); assert.deepEqual(dan.Policy.Apps, [{ Exe: 'game.exe', DailyMinutes: null }]); assert.deepEqual([dan.Policy.ShabbatBefore, dan.Policy.ShabbatAfter, dan.Policy.HomeworkCounts, dan.Policy.HomeworkNoInternet], [45, null, false, true]); assert.match(dan.Hash, /^210000\./);
   const d = new Date(), day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`, use = JSON.stringify({ Minutes: 42, Apps: { 'game.exe': 30, 'chrome.exe': 12 } });
-  await db(`families/${fid}`, t, 'PATCH', { [`live/status/${pc.localId}`]: JSON.stringify({ At: d, User: dan.Policy.DisplayName }), [`live/usage/${day}/${uid}/${pc.localId}`]: use, [`history/${day}/${uid}/${pc.localId}`]: use, [`audit/${day}/${pc.localId}/1-0`]: JSON.stringify({ At: d, User: 'דן', Text: 'נכנס' }),
+  await db(`families/${fid}`, t, 'PATCH', { [`live/status/${pc.localId}`]: JSON.stringify({ At: d, User: dan.Policy.DisplayName }), [`live/apps/${pc.localId}`]: JSON.stringify({ 'calculatorapp.exe': 'מחשבון', 'game.exe': 'משחק <b>', 'winword.exe': 'וורד (Word)' }), [`live/usage/${day}/${uid}/${pc.localId}`]: use, [`history/${day}/${uid}/${pc.localId}`]: use, [`audit/${day}/${pc.localId}/1-0`]: JSON.stringify({ At: d, User: 'דן', Text: 'נכנס' }),
     'live/requests/r1': JSON.stringify({ Id: 'r1', UserId: uid, UserName: 'דן', Kind: 'Time', Value: '', Reason: '<img src=x onerror=alert(1)>', At: d }) });
   await mom.getByText('המשפחה', { exact: true }).click(); await mom.getByText('עכשיו: המחשב בסלון').waitFor(); await mom.getByText(/היום 42 דק׳/).waitFor(); await mom.getByText(/השבוע 42 דק׳ מתוך 10 שע׳/).waitFor(); await mom.getByText('<img src=x').waitFor(); await shot(mom, 'home');
   await mom.locator('.hot').getByText('30 דקות').click();
   await until(async () => !(await db(L + '/requests', t)) && JSON.parse(Object.values(await db(L + '/grants', t) || {})[0] || '{}').UserId === uid, 'approve');
   await mom.locator('.card').filter({ hasText: 'לכל המשפחה' }).getByText('נעילה עכשיו').click(); await until(async () => (await db(L + '/overrides', t))?.lock?.['*'], 'lock');
   await mom.getByText(/נעול עד/).click(); await until(async () => !(await db(L + '/overrides', t)), 'unlock');
+  // בחירה לפי שם מתוך מה שמותקן במחשב
+  await mom.locator('.card').filter({ hasText: 'דן <b>' }).getByText('הגדרות').click(); await mom.locator('#l-apps').getByText('משחק <b>').waitFor(); await mom.locator('#l-hw').getByText('בחירת תוכנות').click();
+  await mom.locator('#find').fill('מחש'); assert.equal(await mom.locator('#all label').count(), 1); await mom.locator('#all input').check(); await shot(mom, 'picker', false); await mom.getByRole('button', { name: 'סיום' }).click(); await mom.locator('#l-hw').getByText('מחשבון ✕').waitFor(); await shot(mom, 'editor2', false);
+  await mom.getByRole('button', { name: 'שמירה' }).click(); await until(async () => JSON.parse(Object.values(await db(L + '/users', t))[0]).Policy.HomeworkApps[0] === 'calculatorapp.exe', 'homework apps');
   // כפתור העדכון מוביל ישר לקובץ
   await mom.locator('nav').getByText('הגדרות').click(); const apk = 'https://github.com/zvika-1/familyguard/releases/download/v9.0.0/FamilyGuard.apk'; let info = { version: '9.0.0' };
   await mom.route('**/version.json*', (r) => r.fulfill({ json: info, headers: { 'access-control-allow-origin': '*' } }));

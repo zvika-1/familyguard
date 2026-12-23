@@ -55,7 +55,7 @@ var c = new DemoClient(); var k = new Controller(c); Status S() => c.Send(new() 
 LoginWindow Login() { var x = new LoginWindow(k) { Width = 1100, Height = 700 }; x.Show(); x.OnStatus(S()); return x; }
 void Pick(Window x, string name) { All<Button>(x).First(b => b.Tag is string t && t == name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump(); }
 var lg = Login(); Shot(lg, "login-choose");
-Pick(lg, "דן"); Shot(lg, "login-password"); Type(lg, "0000"); Click(lg, "כניסה"); Expect(Has(lg, "שגויה") && S().NeedsLogin, "סיסמת ילד שגויה נדחית");
+Pick(lg, "דן"); Expect(All<Button>(lg).Any(b => b.Content is "כניסה לשיעורי בית"), "כניסה לשיעורי בית מוצעת"); Shot(lg, "login-password"); Type(lg, "0000"); Click(lg, "כניסה"); Expect(Has(lg, "שגויה") && S().NeedsLogin, "סיסמת ילד שגויה נדחית");
 Type(lg, "1234"); Click(lg, "כניסה"); Expect(!S().NeedsLogin && S().DisplayName == "דן", "ילד נכנס"); lg.Release();
 var dan = c.ByName("דן"); var today = (int)DateTime.Now.DayOfWeek; dan.DailyMinutes[today] = 10; _ = c.Send(new() { Cmd = "logout" });
 lg = Login(); Pick(lg, "דן"); Type(lg, "1234"); Click(lg, "כניסה"); Expect(Has(lg, "הזמן היומי נגמר") && S().NeedsLogin, "אין זמן: לא נכנסים"); Shot(lg, "login-notime");
@@ -71,7 +71,7 @@ foreach (var t in Themes.All)
 {
     Themes.Apply(t.Id); c.ByName("דן").Theme = t.Id;
     var ch = new MainWindow(k) { Height = 820 }; ch.Show(); ch.OnStatus(c.Send(new() { Cmd = "status" }).Result);
-    Shot(ch, "child-" + t.Id);
+    Shot(ch, "child-" + t.Id); Expect(!Has(ch, "ערכת נושא"), "ערכת הנושא רק אצל ההורים");
     if (t.Id == "clean") { Click(ch, "שליחת בקשה"); Expect(c.Family.State.Requests.Any(r => r.UserName == "דן"), "בקשה נשלחה"); }
     ch.Close();
 }
@@ -94,9 +94,14 @@ hb.Text = "18-15"; Click(p, "שמירה"); Expect(Has(p, "שעת הסיום"), "
 hb.Text = "9-19";
 void Choose(string option) { var x = All<ComboBox>(p).First(b => b.ItemsSource!.Cast<string>().Contains(option)); x.SelectedIndex = x.ItemsSource!.Cast<string>().ToList().IndexOf(option); Pump(); }
 Choose("גם יומי וגם שבועי"); Choose("ימי חול, שישי, שבת"); Choose("נשארים מחוברים, עם הגבלות"); Choose("רק התוכנות שברשימה (רשימה לבנה)");
-var el = All<TextBox>(p).First(x => x.Watermark == "winword.exe, calc.exe"); el.Text = ""; Shot(p, "7-user-groups");
-Click(p, "שמירה"); Expect(Has(p, "לפחות תוכנה אחת"), "רשימה ריקה נדחית"); el.Text = "WinWord, calc.exe"; Click(p, "שמירה");
-var sv = c.ByName("דן"); Expect(sv.TimeUp == TimeUp.Limit && sv.TimeUpList.SequenceEqual(["winword.exe", "calc.exe"]) && sv.WeeklyMinutes == 720 && sv.DailyMinutes.Count >= 6, "זמן וסיום נשמרו");
+Shot(p, "7-user-groups");
+AppPicker List(int i) { Pump(); return All<AppPicker>(p).Where(x => x.IsEffectivelyVisible).ElementAt(i); }
+void Press(Control box, string text) { box.GetVisualDescendants().OfType<Button>().First(b => b.Content is string s && s.Contains(text)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump(); }
+void Pick2(AppPicker l, string name) { if (l.GetVisualDescendants().OfType<CheckBox>().All(b => !b.IsVisible)) Press(l, "בחירת תוכנות"); l.GetVisualDescendants().OfType<CheckBox>().First(b => b.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == name)).IsChecked = true; Pump(); }
+Click(p, "שמירה"); Expect(Has(p, "לפחות תוכנה אחת"), "רשימה ריקה נדחית"); Pick2(List(0), "וורד (Word)"); Pick2(List(0), "מחשבון"); Shot(p, "7-picker"); Press(List(0), "סגירת הרשימה"); Pick2(List(1), "Super Game"); Press(List(1), "סגירת הרשימה");
+All<CheckBox>(p).First(x => x.Content is TextBlock t && t.Text!.Contains("לפני כניסת שבת")).IsChecked = true; All<CheckBox>(p).First(x => x.Content is TextBlock t && t.Text!.Contains("הזמן נספר")).IsChecked = false;
+p.Height = 700; Pump(); var bar = All<Button>(p).First(b => b.Content is "שמירה"); Expect(bar.TranslatePoint(new(0, bar.Bounds.Height), p) is { Y: > 500 and <= 700 }, "כפתור השמירה צף למטה"); Shot(p, "7-savebar"); p.Height = 2300; Pump(); Shot(p, "7-user-full"); p.Height = 1500; Click(p, "שמירה");
+var sv = c.ByName("דן"); Expect(sv.TimeUp == TimeUp.Limit && sv.TimeUpList.SequenceEqual(["winword.exe", "calculatorapp.exe"]) && sv.Apps.Any(a => a.Exe == "game.exe") && sv.Apps.First(a => a.Exe == "roblox.exe").DailyMinutes == 45 && sv is { ShabbatBefore: 30, ShabbatAfter: null, HomeworkCounts: false } && sv.WeeklyMinutes == 720 && sv.DailyMinutes.Count >= 6, "זמן וסיום נשמרו");
 Expect(c.ByName("דן").Hours[4][0] == new TimeRange(540, 1140), "שעות נשמרו");
 
 // עדכון: אין חדש, קובץ פגום, וקובץ תקין
@@ -111,14 +116,14 @@ sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(exe)); Up
 var dir2 = Path.Combine(Path.GetTempPath(), "fg-" + Guid.NewGuid().ToString("N"));
 WidgetWindow Widget() { var x = new WidgetWindow(k, S(), dir2); x.Show(); Pump(); return x; }
 c.Family.State.Grants.Clear(); c.Family.State.Requests.Clear(); c.ByName("דן").Hours.Clear(); c.ByName("דן").TimeUp = TimeUp.Lock; _ = c.Send(new() { Cmd = "login", UserId = c.ByName("דן").Id, Password = "1234" });
-var wd = Widget(); Expect(wd.Topmost && Has(wd, "נשאר") && Has(wd, "היום השתמשת 0:55"), "ריבוע: זמן שנשאר ושעבר"); Shot(wd, "10-widget");
+var wd = Widget(); Expect(wd.ShowInTaskbar, "ריבוע: מופיע בשורת המשימות"); Click(wd, "מעבר לשיעורי בית"); Expect(S().HomeworkChosen, "מעבר לשיעורי בית"); for (int i = 0; i < 5; i++) Pump(); wd.OnStatus(S()); Shot(wd, "10-widget-homework"); Click(wd, "סיום שיעורי בית"); wd.OnStatus(S()); Expect(!S().HomeworkChosen, "חזרה משיעורי בית"); Expect(wd.Topmost && Has(wd, "נשאר") && Has(wd, "היום השתמשת 0:55"), "ריבוע: זמן שנשאר ושעבר"); Shot(wd, "10-widget");
 Click(wd, "בקשה מההורים"); var kc = All<ComboBox>(wd).First(); kc.SelectedIndex = 1; Pump(); Click(wd, "שליחת בקשה"); Expect(Has(wd, "איזה אתר"), "ריבוע: אתר חובה");
 All<TextBox>(wd).First(x => x.Watermark == "www.example.com").Text = "wikipedia.org"; Shot(wd, "10-widget-request"); Click(wd, "שליחת בקשה");
 Expect(c.Family.State.Requests.Single() is { Kind: GrantKind.Internet, Value: "wikipedia.org", Minutes: 30 }, "ריבוע: בקשת אתר נשלחה");
 Click(wd, "נעוץ"); Expect(!wd.Topmost, "ריבוע: שחרור נעיצה"); Click(wd, "−"); Expect(!Has(wd, "היום השתמשת"), "ריבוע: הקטנה"); Shot(wd, "10-widget-small");
 wd.Close(); Expect(wd.IsVisible, "ריבוע: לא נסגר"); wd.Release(); wd = Widget(); Expect(wd.State is { Small: true, Pinned: false }, "ריבוע: זוכר את המצב"); wd.Release();
 var dn = c.ByName("דן"); dn.TimeUp = TimeUp.Limit; dn.TimeUpApps = TimeUpApps.Only; dn.TimeUpList = ["winword.exe"]; for (int d = 0; d < 7; d++) dn.DailyMinutes[d] = 10;
-Expect(S() is { NeedsLogin: false, Internet: false } && S().Limited!.Contains("winword"), "אחרי הזמן נשארים עם הגבלות"); dir2 += "b"; wd = Widget(); Shot(wd, "10-widget-timeup"); wd.Release();
+Expect(S() is { NeedsLogin: false, Internet: false } && S().Limited!.Contains("וורד"), "אחרי הזמן נשארים עם הגבלות"); dir2 += "b"; wd = Widget(); Shot(wd, "10-widget-timeup"); wd.Release();
 
 var to = new ToastWindow("נשארו 5 דקות. כדאי לשמור את העבודה"); to.Show(); Shot(to, "9-toast");
 Environment.Exit(Environment.ExitCode);

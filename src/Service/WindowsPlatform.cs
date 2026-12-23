@@ -16,7 +16,7 @@ class WindowsPlatform(Action<string> log) : IPlatform
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Windows Defender") + "\\"];
     /// <summary>תהליכים ש-Windows מגן עליהם ואי אפשר לסגור: לא מנסים שוב ושוב.</summary>
     readonly ConcurrentDictionary<(int Pid, string Path), bool> _protected = new();
-    readonly ConcurrentDictionary<string, string?> _original = new(StringComparer.OrdinalIgnoreCase);
+    readonly ConcurrentDictionary<string, (string? Name, string? Title)> _original = new(StringComparer.OrdinalIgnoreCase);
 
     public IReadOnlyList<Session> ActiveSessions() =>
         Native.ActiveSessionIds().Select(id => (id, user: Native.SessionUser(id))).Where(x => x.user != "")
@@ -35,7 +35,8 @@ class WindowsPlatform(Action<string> log) : IPlatform
                     var path = Native.ProcessPath(p.Id);
                     if (path is null) { list.Add(new(p.Id, p.ProcessName + ".exe", null, true)); continue; }
                     bool system = IsSystem(path) || _protected.ContainsKey((p.Id, path));
-                    list.Add(new(p.Id, Path.GetFileName(path), system ? null : _original.GetOrAdd(path, Original), system));
+                    var (name, title) = system ? default : _original.GetOrAdd(path, Original);
+                    list.Add(new(p.Id, Path.GetFileName(path), name, system, title));
                 }
                 catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }  // נסגר בינתיים
             }
@@ -51,9 +52,9 @@ class WindowsPlatform(Action<string> log) : IPlatform
         return !rest.Contains('\\') || SystemDirs.Any(d => rest.StartsWith(d, StringComparison.OrdinalIgnoreCase));
     }
 
-    static string? Original(string path)
+    static (string?, string?) Original(string path)
     {
-        try { return FileVersionInfo.GetVersionInfo(path).OriginalFilename; } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+        try { var v = FileVersionInfo.GetVersionInfo(path); return (v.OriginalFilename, string.IsNullOrWhiteSpace(v.FileDescription) ? v.ProductName : v.FileDescription); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return default; }
     }
 
     public void Kill(int pid)

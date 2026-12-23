@@ -143,8 +143,23 @@ public class GuardTests
         Run(5); Assert.Equal([3], os.Killed);
     }
 
+    [Fact] public void ChildChoosesHomework()
+    {
+        Assert.False(Send(new() { Cmd = "login", UserId = "dan", Password = "1111", On = true }).Ok); Assert.All(Poll().LoginUsers, u => Assert.False(u.Homework));
+        dan.HomeworkApps = ["word.exe"]; dan.HomeworkCounts = false; dan.HomeworkNoInternet = true; dan.DailyMinutes[0] = 1;
+        os.P = [new(1, "word.exe", null, false), new(2, "game.exe", null, false)];
+        Assert.True(Poll().LoginUsers[0].Homework); Login("dan", "1111"); Assert.True(Poll() is { HomeworkOffer: true, Homework: null }); Run(70); Assert.Empty(os.Killed); Assert.True(Poll().NeedsLogin);
+        Assert.True(Login("dan", "1111").Denied); Assert.False(Send(new() { Cmd = "login", UserId = "dan", Password = "bad", On = true }).Ok);
+        Assert.True(Send(new() { Cmd = "login", UserId = "dan", Password = "1111", On = true }).Ok); Assert.True(os.Net["Family"]);
+        var used = f.UsedToday(dan, now); Run(120); Assert.False(Poll().NeedsLogin); Assert.Contains(2, os.Killed); Assert.DoesNotContain(1, os.Killed); Assert.Equal(used, f.UsedToday(dan, now));
+        Assert.Contains("לא נספר", Poll().Homework); Assert.False(dan.HomeworkMode);                    // רק הכניסה הזאת, לא ההגדרה
+        Assert.False(Send(new() { Cmd = "homework", On = false }).Ok); Assert.True(Poll().HomeworkChosen);     // אין זמן רגיל לחזור אליו
+        dan.DailyMinutes.Clear(); Assert.True(Send(new() { Cmd = "homework", On = false }).Ok); Assert.False(os.Net["Family"]); Assert.False(Poll().HomeworkChosen);
+        Assert.True(Send(new() { Cmd = "homework", On = true }).Ok); Send(new() { Cmd = "logout" }); Login("dan", "1111"); Assert.False(Poll().HomeworkChosen);
+    }
+
     [Theory, InlineData("view"), InlineData("grant"), InlineData("pause"), InlineData("lock"), InlineData("nonet"), InlineData("saveuser"),
-     InlineData("removeuser"), InlineData("familyaccount"), InlineData("away"), InlineData("warn"), InlineData("parentpassword"), InlineData("deny")]
+     InlineData("removeuser"), InlineData("familyaccount"), InlineData("away"), InlineData("city"), InlineData("warn"), InlineData("parentpassword"), InlineData("deny")]
     public void EveryParentCommandNeedsPassword(string cmd)
     {
         Login("dan", "1111");

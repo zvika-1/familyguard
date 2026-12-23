@@ -33,3 +33,7 @@ test('דוח', () => {
   const r = M.report({ d1: { a: { p: '{"Minutes":10,"Apps":{"x.exe":3}}', q: '{"Minutes":5,"Apps":{"x.exe":4,"y.exe":9}}' } } }, 'a', ['d1', 'd2']);
   assert.equal(r.total, 15); assert.deepEqual(r.apps, [['y.exe', 9], ['x.exe', 7]]);
 });
+test('זמני שבת', () => {
+  assert.match(M.coming('ירושלים', new Date(2026, 11, 23)), /כניסה 1[56]:\d\d, יציאה 17:\d\d/); assert.equal(M.city('לא קיים').name, 'ירושלים');
+  assert.match(M.coming('תל אביב', new Date(2027, 5, 20)), /כניסה 19:[23]\d, יציאה 20:3\d/);
+});

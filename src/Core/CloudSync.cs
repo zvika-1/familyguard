@@ -15,6 +15,11 @@ public class CloudSync(Guard guard, CloudConfig cfg, CloudLink link, Action<Clou
     string _status = "";
     public static string Version = "";
 
+    string _sentApps = "";
+
+    /// <summary>גרסה חדשה מוסיפה שדות. בלי זה כל הפריטים היו נראים כאילו שונו כאן, ודורסים שינוי מהטלפון.</summary>
+    static void Upgrade(CloudLink l) { foreach (var (p, v) in l.Base.ToList()) l.Base[p] = SyncMap.Normalize(p, v) ?? v; }
+
     public CloudInfo Info => new(cfg.Ready, link.FamilyId is not null, link.ComputerName, link.FamilyId is null ? "" : _ready ? "מחובר" : _status == "" ? "מתחבר..." : _status);
 
     string Fam(string rest = "") => $"families/{link.FamilyId}{(rest == "" ? "" : "/" + rest)}";
@@ -59,7 +64,7 @@ public class CloudSync(Guard guard, CloudConfig cfg, CloudLink link, Action<Clou
         try
         {
             if (link.FamilyId is null) return;
-            try { await _http.Put(Fam("live/status/" + link.Uid), null, link.RefreshToken, ct); await _http.Put(Fam("devices/" + link.Uid), null, link.RefreshToken, ct); }
+            try { await _http.Put(Fam("live/status/" + link.Uid), null, link.RefreshToken, ct); await _http.Put(Fam("live/apps/" + link.Uid), null, link.RefreshToken, ct); await _http.Put(Fam("devices/" + link.Uid), null, link.RefreshToken, ct); }
             catch (Exception e) when (e is HttpRequestException or CloudException) { log("cloud unlink: " + e.Message); }   // גם בלי רשת מתנתקים
             Drop();
         }
@@ -70,11 +75,11 @@ public class CloudSync(Guard guard, CloudConfig cfg, CloudLink link, Action<Clou
     void Drop()
     {
         link.FamilyId = null; link.RefreshToken = ""; link.Base.Clear(); _http.ForgetToken();
-        guard.Sync(f => f.State.OtherUsage.Clear());
+        guard.Sync(f => { f.State.OtherUsage.Clear(); f.State.OtherApps.Clear(); });
         save(link);
     }
 
-    void Restart() { _ready = false; _status = ""; var old = _restart; _restart = new(); old.Cancel(); }
+    void Restart() { _ready = false; _status = _sentApps = ""; var old = _restart; _restart = new(); old.Cancel(); }
 
     /// <summary>אותו ילד הוגדר גם במחשב הזה וגם בענן, עם אותו שם: מאחדים אותם, כולל הזמן שכבר נספר.</summary>
     static void AdoptIds(Family f, JsonNode? live)
@@ -93,6 +98,7 @@ public class CloudSync(Guard guard, CloudConfig cfg, CloudLink link, Action<Clou
     public async Task Run(CancellationToken stop)
     {
         int fails = 0;
+        Upgrade(link);
         while (!stop.IsCancellationRequested)
         {
             var restart = _restart.Token;                // נשמר בצד, כי Restart מחליף אותו
@@ -188,12 +194,15 @@ public class CloudSync(Guard guard, CloudConfig cfg, CloudLink link, Action<Clou
         });
         var patch = new JsonObject { ["live/status/" + link.Uid] = Json.To(new { At = now, User = who, Version }) };
         foreach (var u in usage) { patch["live/usage/" + u.Path] = u.Json; patch["history/" + u.Path] = u.Json; }
+        var apps = guard.Sync(f => Json.To(AppNames.Mine(f.State)));
+        if (apps != _sentApps) patch["live/apps/" + link.Uid] = apps;
         int n = 0;
         foreach (var a in audit) patch[$"audit/{a.Day}/{link.Uid}/{a.At.ToUnixTimeMilliseconds()}-{n++}"] = a.Json;
         // מהמצב החי מוחקים שימוש ישן מעל שבוע; ההיסטוריה נשארת חודשיים
         if (_live?["usage"] is JsonObject old)
             foreach (var (day, users) in old) if (!days.Contains(day) && users is JsonObject uo) foreach (var (uid, devs) in uo) if (devs?[link.Uid] is not null) patch[$"live/usage/{day}/{uid}/{link.Uid}"] = null;
         await _http.Patch(Fam(), patch, link.RefreshToken, ct);
+        _sentApps = apps;
         if (audit.Count > 0) { link.AuditSent = audit[^1].At; save(link); }
         await Expire(now, ct);
     }
@@ -226,6 +235,7 @@ public class CloudSync(Guard guard, CloudConfig cfg, CloudLink link, Action<Clou
             if (m != c && (cloudWins || m == b)) { SyncMap.Import(f, p, c); guard.OnRemote(p, c, m); }
             if (c is null) link.Base.Remove(p); else link.Base[p] = c;
         }
+        OtherApps(f, live);
         // שימוש במחשבים אחרים נספר במכסה המשותפת
         f.State.OtherUsage.Clear();
         if (live?["usage"] is JsonObject days)
@@ -234,6 +244,19 @@ public class CloudSync(Guard guard, CloudConfig cfg, CloudLink link, Action<Clou
                 if (dev == link.Uid || v is null) continue;
                 try { f.State.AddOther(uid, day, Json.From<DayUsage>((string)v!)); } catch (Exception e) when (e is System.Text.Json.JsonException or InvalidOperationException) { }
             }
+    }
+
+    /// <summary>התוכנות שמותקנות במחשבים האחרים, כדי שאפשר יהיה לבחור גם אותן.</summary>
+    void OtherApps(Family f, JsonNode? live)
+    {
+        f.State.OtherApps.Clear();
+        if (live?["apps"] is not JsonObject devs) return;
+        foreach (var (dev, v) in devs)
+        {
+            if (dev == link.Uid || v is null) continue;
+            try { foreach (var (exe, name) in Json.From<Dictionary<string, string>>((string)v!).Take(900)) f.State.OtherApps.TryAdd(PolicyEngine.NormalizeExe(exe), Family.Cut(name ?? exe, 80)); }
+            catch (Exception e) when (e is System.Text.Json.JsonException or InvalidOperationException) { }
+        }
     }
 
     static Dictionary<string, string> Flatten(JsonNode? live)

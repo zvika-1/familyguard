@@ -48,6 +48,8 @@ public class DemoClient : IClient, IPlatform
         for (int d = 0; d < 7; d++) dan.DailyMinutes[d] = d is 5 ? 60 : 120;
         dan.Hours[6] = [];
         dan.Apps = [new() { Exe = "roblox.exe", DailyMinutes = 45 }, new() { Exe = "utorrent.exe" }];
+        dan.HomeworkApps = ["winword.exe"];
+        Family.SetApps(new() { ["winword.exe"] = "Word", ["chrome.exe"] = "Google Chrome", ["calculatorapp.exe"] = "Calculator", ["roblox.exe"] = "Roblox Player", ["mspaint.exe"] = "Paint", ["game.exe"] = "Super Game" });
         var noa = new UserPolicy { DisplayName = "נועה", Theme = "kids", InternetEnabled = false };
         for (int d = 0; d < 7; d++) noa.DailyMinutes[d] = 45;
         var guest = new UserPolicy { DisplayName = "אורח", Role = Role.Guest };

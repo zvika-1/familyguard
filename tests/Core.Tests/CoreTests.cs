@@ -158,6 +158,57 @@ public class CoreTests
         Assert.Equal((int)d.DayOfWeek, HebrewDays.Index(Kid(k => k.HolidaysLikeShabbat = false), d));
     }
 
+    [Theory]
+    [InlineData("2026-12-25", "ירושלים", 14 * 60, 15 * 60 + 20)] [InlineData("2027-06-25", "ירושלים", 16 * 60 + 8, 17 * 60 + 31)] [InlineData("2027-03-19", "תל אביב", 15 * 60 + 32, 16 * 60 + 27)]
+    public void Shabbat_TimesMatchTheCalendar(string date, string city, int entry, int exit)
+    {
+        var d = DateTime.Parse(date, System.Globalization.CultureInfo.InvariantCulture); var c = Shabbat.Find(city);
+        Assert.InRange(Shabbat.EntryUtc(d, c), entry - 3, entry + 3); Assert.InRange(Shabbat.ExitUtc(d, c), exit - 4, exit + 4);
+    }
+
+    [Fact] public void Shabbat_FridayEndsBefore_SaturdayStartsAfter()
+    {
+        // 25.12.2026 שישי. השעון בבדיקה הוא UTC
+        var c = Shabbat.Cities[0]; int entry = Shabbat.EntryUtc(new(2026, 12, 25), c), exit = Shabbat.ExitUtc(new(2026, 12, 26), c);
+        var u = Kid(k => { k.ShabbatBefore = 30; k.ShabbatAfter = 20; }); var f = New(u);
+        Assert.Equal(60, f.Evaluate(u, At(25, 0).AddMinutes(entry - 90)).MinutesLeft);
+        Assert.Contains("לפני שבת", f.Evaluate(u, At(25, 0).AddMinutes(entry - 30)).Reason);
+        Assert.Contains("אחרי צאת שבת", f.Evaluate(u, At(26, 10)).Reason); Assert.False(f.Evaluate(u, At(26, 0).AddMinutes(exit + 19)).Allowed);
+        Assert.True(f.Evaluate(u, At(26, 0).AddMinutes(exit + 20)).Allowed); Assert.Null(f.Evaluate(u, At(22, 10)).MinutesLeft);     // באמצע השבוע אין ספירה לאחור
+        u.Hours[6] = []; Assert.True(f.Evaluate(u, At(26, 22)).Allowed);                 // שבת סגורה, מוצאי שבת פתוחים
+        u.Hours[6] = [new(0, 1200)]; Assert.False(f.Evaluate(u, At(26, 21)).Allowed); Assert.True(f.Evaluate(u, At(26, 19)).Allowed);
+        u.Hours[5] = [new(540, 660)]; Assert.False(f.Evaluate(u, At(25, 12)).Allowed);   // השעות הרגילות ממשיכות לחול
+        u.ShabbatAfter = null; Assert.True(f.Evaluate(u, At(26, 10)).Allowed);
+    }
+
+    [Fact] public void Shabbat_HolidayNextToShabbatIsOneBlock()
+    {
+        var u = Kid(k => { k.ShabbatBefore = 0; k.ShabbatAfter = 0; }); var f = New(u);
+        DateTimeOffset T(string s) => DateTimeOffset.Parse(s + "Z", System.Globalization.CultureInfo.InvariantCulture);
+        // ראש השנה תשפ"ז: שבת וראשון. שבועות 2027: שישי, ואחריו שבת
+        Assert.False(f.Evaluate(u, T("2026-09-12T20:00")).Allowed); Assert.False(f.Evaluate(u, T("2026-09-13T10:00")).Allowed); Assert.True(f.Evaluate(u, T("2026-09-13T20:00")).Allowed);
+        Assert.True(f.Evaluate(u, T("2027-06-10T10:00")).Allowed); Assert.False(f.Evaluate(u, T("2027-06-10T18:00")).Allowed); Assert.False(f.Evaluate(u, T("2027-06-11T20:00")).Allowed); Assert.True(f.Evaluate(u, T("2027-06-12T20:00")).Allowed);
+        u.HolidaysLikeShabbat = false; Assert.True(f.Evaluate(u, T("2026-09-13T10:00")).Allowed);
+    }
+
+    [Fact] public void Homework_InternetAndCounting()
+    {
+        var u = Kid(k => { k.HomeworkMode = true; k.HomeworkApps = ["winword.exe"]; k.HomeworkNoInternet = true; k.DailyMinutes[0] = 30; }); var f = New(u); var t = At(20, 10);
+        Assert.False(f.Evaluate(u, t).Internet); f.AddUsage(u, 30, [], t); Assert.False(f.Evaluate(u, t).Allowed);
+        u.HomeworkCounts = false; Assert.True(f.Evaluate(u, t) is { Allowed: true, MinutesLeft: null });       // לא על חשבון הזמן
+        f.AddUsage(u, 15, ["winword.exe"], t); Assert.Equal(30, f.UsedToday(u, t)); Assert.Equal(15, f.State.Usage["dan"]["2026-12-20"].Homework);
+        u.Hours[0] = [new(0, 600)]; Assert.False(f.Evaluate(u, t).Allowed);                                     // שעות הפעילות נשארות
+        f.Grant("dan", GrantKind.Internet, "", 10, t); Assert.True(f.Evaluate(u, t).Internet);
+        u.HomeworkMode = false; u.Hours.Clear(); Assert.False(f.Evaluate(u, t).Allowed);
+    }
+
+    [Fact] public void AppNames_HebrewThenInstalledThenSeen()
+    {
+        var f = New(Kid()); f.SetApps(new() { ["WINWORD.EXE"] = "Word 2016", ["Super.exe"] = "Super Game" }); f.SeeApp("steamy.exe", "Steamy"); f.SeeApp("super.exe", "x"); f.State.OtherApps["far.exe"] = "רחוק";
+        Assert.Equal(["וורד (Word)", "Super Game", "Steamy", "רחוק", "zzz"], new[] { "winword", "super.exe", "steamy.exe", "far.exe", "zzz.exe" }.Select(f.AppName));
+        Assert.Equal(["steamy.exe", "super.exe", "winword.exe"], AppNames.Mine(f.State).Keys); Assert.Equal(4, AppNames.All(f.State).Count);
+    }
+
     [Fact] public void TimeUp_StaysSignedInWithLimits()
     {
         var u = Kid(k => { k.DailyMinutes[0] = 30; k.TimeUp = TimeUp.Limit; k.TimeUpApps = TimeUpApps.Only; k.TimeUpList = ["winword.exe"]; });

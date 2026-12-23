@@ -90,11 +90,13 @@ function controls(id, who) {
     <select aria-label="לכמה זמן, ${who}" data-dur="${id}">${[[30, 'לחצי שעה'], [60, 'לשעה'], [120, 'לשעתיים'], [1440, 'ל-24 שעות']].map(([v, t]) => h`<option value="${v}" ${(durations[id] || 60) == v ? new Html('selected') : ''}>${t}</option>`)}</select></div>`;
 }
 const durations = {};
+const appName = (exe) => S.apps[M.exe(exe)] || exe.replace(/\.exe$/i, '');
+const what = (x) => x.Kind === 'App' ? appName(x.Value) : x.Value;
 
 function home() {
   const now = new Date(), today = M.dayKey(now);
   show(h`<div class="row top"><h1>${S.name}</h1><span id="offline" class="bad" hidden>אין חיבור</span></div>
-    ${S.requests.map((q) => h`<section class="card hot"><h2>${q.UserName} מבקש/ת: ${M.KINDS[q.Kind]} <bdi>${q.Value}</bdi>${q.Minutes ? `, ${q.Minutes} דקות` : ''}</h2><p>${q.Reason || 'בלי הסבר'}</p>${q.Kind === 'Internet' && q.Value && h`<p class="muted">סינון לפי אתר עוד לא קיים, ולכן אישור פותח את כל האינטרנט לזמן הזה.</p>`}<p class="muted">${time(q.At)}</p>
+    ${S.requests.map((q) => h`<section class="card hot"><h2>${q.UserName} מבקש/ת: ${M.KINDS[q.Kind]} <bdi>${what(q)}</bdi>${q.Minutes ? `, ${q.Minutes} דקות` : ''}</h2><p>${q.Reason || 'בלי הסבר'}</p>${q.Kind === 'Internet' && q.Value && h`<p class="muted">סינון לפי אתר עוד לא קיים, ולכן אישור פותח את כל האינטרנט לזמן הזה.</p>`}<p class="muted">${time(q.At)}</p>
       <div class="row">${[15, 30, 60].map((m) => btn('approve', `${m} דקות`, 'main', { id: q.Id, m }))}${btn('deny', 'דחייה', 'danger', { id: q.Id })}</div></section>`)}
     ${!S.computers.length && h`<section class="card hot"><h2>עוד לא חובר מחשב</h2><p>התקינו את Family Guard במחשב, ואז הוסיפו אותו כאן.</p>${btn('code', 'הוספת מחשב', 'main', { kind: 'device' })}</section>`}
     ${S.users.length > 0 && h`<section class="card"><h2>לכל המשפחה</h2>${controls('*', 'כולם')}</section>`}
@@ -103,7 +105,7 @@ function home() {
       const extra = S.grants.filter((g) => g.UserId === p.Id);
       return h`<section class="card"><div class="row top"><h2>${p.DisplayName}${p.Role === 'Guest' ? ' (אורח)' : p.Role === 'Parent' ? ' (בלי הגבלות)' : ''}</h2>${where.length > 0 && h`<span class="on">עכשיו: ${where.map((c) => c.name).join(', ')}</span>`}</div>
         <p class="muted">היום ${M.dur(used)}${max !== undefined ? ` מתוך ${M.dur(max)}` : ''}${p.WeeklyMinutes ? ` · השבוע ${M.dur(week)} מתוך ${M.dur(p.WeeklyMinutes)}` : ''}${p.InternetEnabled === false ? ' · בלי אינטרנט' : ''}${p.HomeworkMode ? ' · שיעורי בית' : ''}${p.Enabled === false ? ' · ההגבלות כבויות' : ''}</p>
-        ${extra.map((g) => h`<p class="on">אושר: ${M.KINDS[g.Kind]} <bdi>${g.Value}</bdi> עד ${time(g.Until)}</p>`)}
+        ${extra.map((g) => h`<p class="on">אושר: ${M.KINDS[g.Kind]} <bdi>${what(g)}</bdi> עד ${time(g.Until)}</p>`)}
         ${!Hash && p.Role !== 'Guest' && h`<p class="bad">אין סיסמה, ולכן אי אפשר להיכנס. קבעו אותה בהגדרות.</p>`}
         ${p.Role !== 'Parent' && h`<div class="row">${[15, 30, 60].map((m) => btn('add', `+${m} דק׳`, '', { id: p.Id, m }))}</div>${controls(p.Id, p.DisplayName)}`}
         ${btn('edit', 'הגדרות', 'main', { id: p.Id })}</section>`;
@@ -116,11 +118,13 @@ function editor() {
   const src = S.users.find((u) => u.Policy.Id === view.id), p = src ? { ...M.emptyPolicy(), ...src.Policy } : M.emptyPolicy(); view.policy = p;
   const same = (d) => J([p.Hours[d], p.DailyMinutes[d]]) === J([p.Hours[0], p.DailyMinutes[0]]), quota = (Object.keys(p.DailyMinutes).length ? 1 : 0) + (p.WeeklyMinutes ? 2 : 0);
   const pick = (id, label, now, all) => h`<label>${label}<select id="${id}">${all.map(([v, t]) => h`<option value="${v}" ${String(now) === String(v) ? new Html('selected') : ''}>${t}</option>`)}</select></label>`;
-  const seen = [...new Set(S.users.flatMap((u) => (u.Policy.Apps || []).map((a) => a.Exe)))];
+  view.lists = { end: p.TimeUpList.map((Exe) => ({ Exe })), hw: p.HomeworkApps.map((Exe) => ({ Exe })), apps: p.Apps.map((a) => ({ Exe: a.Exe, min: a.DailyMinutes ?? '' })) };
+  const on = (v) => v && new Html('checked');
   show(h`<h1>${src ? p.DisplayName : 'משתמש חדש'}</h1>
     <section class="card"><label>שם<input id="name" maxlength="30" value="${p.DisplayName}" autocomplete="off"></label>
       <label>סוג<select id="role">${[['Child', 'ילד/ה'], ['Guest', 'אורח, בלי סיסמה'], ['Parent', 'בלי הגבלות']].map(([v, t]) => h`<option value="${v}" ${p.Role === v ? new Html('selected') : ''}>${t}</option>`)}</select></label>
       <label id="pwl">${src?.Hash ? 'סיסמה חדשה (ריק = בלי שינוי)' : 'סיסמה, לפחות 4 תווים'}<input id="pw" type="password" autocomplete="new-password"></label>
+      ${pick('ptheme', 'ערכת נושא במחשב', p.Theme, Object.entries(THEMES))}
       <label class="check"><input type="checkbox" id="enabled" ${p.Enabled ? new Html('checked') : ''}>ההגבלות פעילות</label>
       <label class="check"><input type="checkbox" id="net" ${p.InternetEnabled ? new Html('checked') : ''}>אינטרנט מותר</label></section>
     <section class="card"><h2>זמן שימוש</h2>${pick('quota', 'איך סופרים', quota, [[0, 'בלי הגבלת זמן'], [1, 'זמן יומי'], [2, 'זמן שבועי'], [3, 'גם יומי וגם שבועי']])}
@@ -128,28 +132,51 @@ function editor() {
     <section class="card"><h2>שעות וימים</h2>${pick('by', 'חלוקה', [1, 2, 3, 4].every(same) ? 'group' : 'each', [['group', 'ימי חול, שישי, שבת'], ['each', 'כל יום בנפרד']])}<p class="muted">שעות ריקות = כל היום. אפשר כמה טווחים עם פסיק.</p>
       ${M.DAYS.map((d, i) => { const r = p.Hours[i], ok = !r || r.length > 0; return h`<div class="day" data-day="${i}"><label class="check"><input type="checkbox" id="ok${i}" ${ok ? new Html('checked') : ''}><span id="dn${i}"></span></label>
         <div class="two"><label>שעות פעילות<input id="hr${i}" dir="ltr" placeholder="09:00-19:00" value="${M.formatHours(r)}"></label><label class="mins">דקות ביום<input id="mn${i}" inputmode="numeric" value="${p.DailyMinutes[i] ?? ''}"></label></div></div>`; })}
-      <label class="check"><input type="checkbox" id="holy" ${p.HolidaysLikeShabbat ? new Html('checked') : ''}>ערב חג כמו שישי, וחג כמו שבת</label><p class="muted">לפי הלוח העברי. היום מתחלף בחצות.</p></section>
+      <label class="check"><input type="checkbox" id="holy" ${p.HolidaysLikeShabbat ? new Html('checked') : ''}>ערב חג כמו שישי, וחג כמו שבת</label><p class="muted">לפי הלוח העברי. היום מתחלף בחצות.</p>
+      <div class="day"><label class="check"><input type="checkbox" id="sbon" ${on(p.ShabbatBefore !== null)}>ביום שישי, השימוש נגמר לפני כניסת שבת</label><label id="sbl">כמה דקות לפני<input id="sb" inputmode="numeric" value="${p.ShabbatBefore ?? 30}"></label>
+      <label class="check"><input type="checkbox" id="saon" ${on(p.ShabbatAfter !== null)}>במוצאי שבת, השימוש מתחיל אחרי צאת שבת</label><label id="sal">כמה דקות אחרי<input id="sa" inputmode="numeric" value="${p.ShabbatAfter ?? 30}"></label>
+      <p class="muted">${M.coming(S.settings.City)}. את העיר משנים בהגדרות. אחרי צאת שבת נפתח גם אם "שבת" לא מסומנת, ועד אז סגור.</p></div></section>
     <section class="card"><h2>מה קורה כשנגמר הזמן</h2><p class="muted">גם מחוץ לשעות הפעילות. "נעילה עכשיו" נועלת תמיד לגמרי.</p>${pick('end', 'כשנגמר הזמן', p.TimeUp, [['Lock', 'המחשב ננעל, וחוזרים למסך הכניסה'], ['Limit', 'נשארים מחוברים, עם הגבלות']])}
       <div id="endbox" class="list"><label class="check"><input type="checkbox" id="endnet" ${p.TimeUpNoInternet ? new Html('checked') : ''}>האינטרנט מתנתק</label>
       ${pick('endapps', 'תוכנות אחרי שנגמר הזמן', p.TimeUpApps, [['All', 'כל התוכנות נפתחות'], ['Only', 'רק התוכנות שברשימה (לבנה)'], ['Except', 'הכול חוץ מהרשימה (שחורה)']])}
-      <input id="endlist" dir="ltr" aria-label="רשימת תוכנות אחרי שנגמר הזמן" placeholder="winword.exe, calc.exe" value="${p.TimeUpList.join(', ')}"></div></section>
-    <section class="card"><h2>תוכנות</h2><p class="muted">בלי מספר דקות התוכנה חסומה לגמרי.</p><div id="apps" class="list">${p.Apps.map(appRow)}</div>${btn('app', 'הוספת תוכנה')}
-      <datalist id="known">${seen.map((s) => h`<option value="${s}">`)}</datalist></section>
-    <section class="card"><label class="check"><input type="checkbox" id="hw" ${p.HomeworkMode ? new Html('checked') : ''}>מצב שיעורי בית: רק התוכנות האלה נפתחות</label><input id="hwa" dir="ltr" aria-label="תוכנות מותרות בשיעורי בית" placeholder="winword.exe, chrome.exe" value="${p.HomeworkApps.join(', ')}"></section>
-    <p id="err" class="bad" role="alert"></p><div class="row">${btn('save', 'שמירה', 'main')}${btn('go', 'ביטול', '', { to: 'home' })}${src && btn('remove', 'מחיקה', 'danger')}</div>`);
-  layout();
+      <div id="l-end" class="list"></div></div></section>
+    <section class="card"><h2>תוכנות</h2><p class="muted">בלי מספר דקות התוכנה חסומה לגמרי.</p><div id="l-apps" class="list"></div></section>
+    <section class="card"><h2>שיעורי בית</h2><p class="muted">רק התוכנות שתבחרו כאן נפתחות. אחרי שתבחרו, הילד יוכל להיכנס לשיעורי בית בעצמו ולחזור. אם הזמן לא נספר, אפשר להמשיך בשיעורי בית גם כשזמן השימוש נגמר, בתוך שעות הפעילות.</p><div id="l-hw" class="list"></div>
+      <label class="check"><input type="checkbox" id="hwnet" ${on(p.HomeworkNoInternet)}>האינטרנט מנותק</label>
+      <label class="check"><input type="checkbox" id="hwcount" ${on(p.HomeworkCounts)}>הזמן נספר בזמן השימוש היומי והשבועי</label>
+      <label class="check"><input type="checkbox" id="hw" ${on(p.HomeworkMode)}>מצב שיעורי בית דלוק תמיד</label></section>
+    ${src && btn('remove', 'מחיקת המשתמש', 'danger')}
+    <div class="savebar"><p id="err" class="bad" role="alert"></p><div class="row">${btn('save', 'שמירה', 'main')}${btn('go', 'ביטול', '', { to: 'home' })}</div></div>
+    <dialog id="picker" aria-label="בחירת תוכנות"><h2>בחירת תוכנות</h2><input id="find" type="search" placeholder="חיפוש לפי שם" aria-label="חיפוש לפי שם" autocomplete="off"><div id="all"></div>
+      <label>לא ברשימה? כתבו את שם הקובץ<span class="two"><input id="other" dir="ltr" placeholder="game.exe" autocapitalize="off" autocomplete="off">${btn('other', 'הוספה')}</span></label>${btn('picked', 'סיום', 'main')}</dialog>`);
+  ['end', 'apps', 'hw'].forEach(drawList); layout();
 }
 const el = (id) => document.getElementById(id);
 const copyWeek = () => { for (let i = 1; i < 5; i++) { for (const k of ['hr', 'mn']) el(k + i).value = el(k + 0).value; el('ok' + i).checked = el('ok0').checked; } };
+/** רשימת התוכנות שנבחרו, בשם הרגיל שלהן. */
+function drawList(k) {
+  const L = view.lists[k];
+  el('l-' + k).innerHTML = h`${!L.length && h`<p class="muted">עוד לא נבחרו תוכנות.</p>`}
+    ${k === 'apps' ? L.map((a, i) => h`<div class="app"><span>${appName(a.Exe)}</span><input inputmode="numeric" data-min="${i}" aria-label="דקות ביום, ${appName(a.Exe)}" placeholder="חסום" value="${a.min}">${btn('drop', '✕', '', { k, exe: a.Exe })}</div>`)
+      : h`<p class="row">${L.map((a) => btn('drop', `${appName(a.Exe)} ✕`, '', { k, exe: a.Exe }))}</p>`}
+    <p>${btn('pick', 'בחירת תוכנות', '', { k })}</p>`.s;
+}
+function drawAll() {
+  const q = el('find').value.trim().toLowerCase(), has = new Set(view.lists[view.pick].map((a) => a.Exe));
+  const all = [...new Set([...Object.keys(S.apps), ...has])].map((e) => [e, appName(e)]).filter(([e, n]) => (n + ' ' + e).toLowerCase().includes(q)).sort((a, b) => a[1].localeCompare(b[1], 'he'));
+  el('all').innerHTML = h`${all.map(([e, n]) => h`<label class="check"><input type="checkbox" data-exe="${e}" ${has.has(e) ? new Html('checked') : ''}><span>${n} <bdi class="muted" dir="ltr">${e}</bdi></span></label>`)}
+    ${!all.length && h`<p class="muted">${Object.keys(S.apps).length ? 'לא נמצאה תוכנה כזאת.' : 'הרשימה מגיעה מהמחשבים. היא תופיע אחרי שמחשב עם גרסה 0.5 ומעלה יתחבר.'}</p>`}`.s;
+}
+const setApp = (k, exe, on) => { const L = view.lists[k], i = L.findIndex((a) => a.Exe === exe); if (on && i < 0 && exe) L.push({ Exe: exe, min: '' }); if (!on && i >= 0) L.splice(i, 1); drawList(k); };
 /** מציג רק את השדות שקשורים למה שנבחר. */
 function layout() {
   const group = el('by').value === 'group', holy = el('holy').checked, q = +el('quota').value;
   document.querySelectorAll('[data-day]').forEach((x) => { x.hidden = group && x.dataset.day > 0 && x.dataset.day < 5; });
   M.DAYS.forEach((d, i) => { el('dn' + i).textContent = i === 0 && group ? 'ימי חול (ראשון עד חמישי)' : i === 5 && holy ? 'שישי וערב חג' : i === 6 && holy ? 'שבת וחג' : 'יום ' + d; });
   document.querySelectorAll('.mins').forEach((x) => { x.hidden = !(q & 1); }); el('weekl').hidden = !(q & 2);
-  el('endbox').hidden = el('end').value === 'Lock'; el('endlist').hidden = el('endapps').value === 'All';
+  el('endbox').hidden = el('end').value === 'Lock'; el('l-end').hidden = el('endapps').value === 'All';
+  el('sbl').hidden = !el('sbon').checked; el('sal').hidden = !el('saon').checked;
 }
-const appRow = (a) => h`<div class="two app"><input list="known" dir="ltr" aria-label="שם התוכנה" placeholder="game.exe" value="${a.Exe}"><input inputmode="numeric" aria-label="דקות ביום" placeholder="חסום" value="${a.DailyMinutes ?? ''}"></div>`;
 
 async function save() {
   const v = (id) => document.getElementById(id), err = v('err'), p = structuredClone(view.policy), src = S.users.find((u) => u.Policy.Id === p.Id); err.textContent = '';
@@ -167,10 +194,13 @@ async function save() {
     if (q & 1 && !Object.keys(p.DailyMinutes).length) throw new Error('צריך לכתוב כמה דקות ביום');
     p.WeeklyMinutes = q & 2 ? M.number(v('week').value, 'דקות בשבוע') : null;
     if (q & 2 && p.WeeklyMinutes === null) throw new Error('צריך לכתוב כמה דקות בשבוע');
-    Object.assign(p, { TimeUp: v('end').value, TimeUpNoInternet: v('endnet').checked, TimeUpApps: v('endapps').value, TimeUpList: M.exes(v('endlist').value) });
-    if (p.TimeUp === 'Limit' && p.TimeUpApps !== 'All' && !p.TimeUpList.length) throw new Error('כשנגמר הזמן: צריך לכתוב לפחות תוכנה אחת ברשימה');
-    p.Apps = [...document.querySelectorAll('.app')].map((r) => [...r.querySelectorAll('input')].map((x) => x.value)).filter(([e]) => e.trim()).map(([e, m]) => ({ Exe: M.exe(e), DailyMinutes: M.number(m, e, 1440) }));
-    p.HomeworkMode = v('hw').checked; p.HomeworkApps = M.exes(v('hwa').value);
+    Object.assign(p, { TimeUp: v('end').value, TimeUpNoInternet: v('endnet').checked, TimeUpApps: v('endapps').value, TimeUpList: view.lists.end.map((a) => a.Exe) });
+    if (p.TimeUp === 'Limit' && p.TimeUpApps !== 'All' && !p.TimeUpList.length) throw new Error('כשנגמר הזמן: צריך לבחור לפחות תוכנה אחת ברשימה');
+    p.Apps = view.lists.apps.map((a) => ({ Exe: a.Exe, DailyMinutes: M.number(String(a.min), appName(a.Exe), 1440) }));
+    Object.assign(p, { HomeworkMode: v('hw').checked, HomeworkApps: view.lists.hw.map((a) => a.Exe), HomeworkNoInternet: v('hwnet').checked, HomeworkCounts: v('hwcount').checked, Theme: v('ptheme').value });
+    if (p.HomeworkMode && !p.HomeworkApps.length) throw new Error('שיעורי בית: צריך לבחור לפחות תוכנה אחת');
+    const shabbat = (on, id) => { if (!v(on).checked) return null; const n = M.number(v(id).value, 'זמני שבת', 1440); if (n === null) throw new Error('זמני שבת: צריך לכתוב כמה דקות'); return n; };
+    p.ShabbatBefore = shabbat('sbon', 'sb'); p.ShabbatAfter = shabbat('saon', 'sa');
     const pw = v('pw').value; let Hash = src?.Hash ?? null;
     if (p.Role === 'Guest') Hash = null;
     else if (pw) { if (pw.length < 4) throw new Error('הסיסמה צריכה לפחות 4 תווים'); Hash = await M.hashPassword(pw); }
@@ -190,9 +220,9 @@ async function reports() {
   const days = M.daysBack(7), names = Object.fromEntries(S.computers.map((c) => [c.id, c.name]));
   const log = Object.values(audit).flatMap((d) => Object.entries(d).flatMap(([dev, es]) => Object.values(es).map((e) => ({ ...M.parse(e), pc: names[dev] || '' })))).sort((a, b) => Date.parse(b.At) - Date.parse(a.At)).slice(0, 100);
   show(h`<div class="row top"><h1>דוחות</h1>${btn('refresh', 'רענון')}</div><p class="muted">7 הימים האחרונים, מכל המחשבים. המידע נשמר חודשיים.</p>
-    ${S.users.filter((u) => u.Policy.Role !== 'Parent').map(({ Policy: p }) => { const r = M.report(history, p.Id, days), top = Math.max(60, ...r.perDay.map((x) => x.minutes)); return h`<section class="card"><h2>${p.DisplayName}</h2><p>סה״כ ${M.dur(r.total)}</p>
+    ${S.users.filter((u) => u.Policy.Role !== 'Parent').map(({ Policy: p }) => { const r = M.report(history, p.Id, days), top = Math.max(60, ...r.perDay.map((x) => x.minutes)); return h`<section class="card"><h2>${p.DisplayName}</h2><p>סה״כ ${M.dur(r.total)}${r.homework > 0 && `, ועוד ${M.dur(r.homework)} שיעורי בית שלא נספרו`}</p>
       <div class="bars" role="img" aria-label="דקות בכל יום">${[...r.perDay].reverse().map((x) => h`<div><span>${Math.round(x.minutes) || ''}</span><i style="height:${Math.round(x.minutes / top * 70)}px"></i><span>${'אבגדהוש'[new Date(x.day + 'T12:00').getDay()]}׳</span></div>`)}</div>
-      <div class="list">${r.apps.slice(0, 10).map(([a, m]) => h`<div><bdi>${a.replace(/\.exe$/, '')}</bdi><span class="muted">${M.dur(m)}</span></div>`)}</div></section>`; })}
+      <div class="list">${r.apps.slice(0, 10).map(([a, m]) => h`<div><bdi>${appName(a)}</bdi><span class="muted">${M.dur(m)}</span></div>`)}</div></section>`; })}
     <section class="card"><h2>יומן</h2><div class="list">${log.map((e) => h`<p class="muted">${new Date(e.At).toLocaleString('he-IL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} ${e.pc} · ${e.User}: ${e.Text}</p>`)}</div></section>`, true);
 }
 
@@ -203,7 +233,8 @@ function settings() {
     <section class="card"><h2>הורים</h2>${S.parents.map((p) => h`<div class="row top"><bdi>${p.email}</bdi>${p.id === user.uid ? h`<span class="muted">זה אתם</span>` : btn('unparent', 'הסרה', 'danger', { id: p.id, name: p.email })}</div>`)}${btn('code', 'הוספת הורה', '', { kind: 'parent' })}</section>
     ${view.code && h`<section class="card hot"><h2>${view.kind === 'device' ? 'קוד לחיבור מחשב' : 'קוד להורה השני'}</h2><p class="code">${view.code.slice(0, 4)}-${view.code.slice(4)}</p><p>${view.kind === 'device' ? 'במחשב: Family Guard, כניסת הורים, הגדרות, "אפליקציית ההורים בטלפון". הקלידו את הקוד.' : 'בטלפון השני: נכנסים עם Google ומקלידים את הקוד בהצטרפות. לתת רק להורה השני!'}</p><p class="muted">בתוקף עד ${time(view.exp)}, לשימוש אחד.</p></section>`}
     <section class="card"><h2>במחשבים</h2><label>אזהרות לפני סיום הזמן, בדקות<input id="warn" dir="ltr" value="${S.settings.WarnMinutes.join(', ')}"></label>
-      <label>אחרי מצב שינה, מסך כבוי או נעילה<select id="away"><option value="1">חוזרים למסך הכניסה</option><option value="" ${S.settings.SignOutOnAway ? '' : new Html('selected')}>ממשיכים עם המשתמש האחרון</option></select></label>${btn('saveset', 'שמירה', 'main')}</section>
+      <label>אחרי מצב שינה, מסך כבוי או נעילה<select id="away"><option value="1">חוזרים למסך הכניסה</option><option value="" ${S.settings.SignOutOnAway ? '' : new Html('selected')}>ממשיכים עם המשתמש האחרון</option></select></label>
+      <label>העיר לזמני שבת<select id="city">${M.CITIES.map((c) => h`<option ${S.settings.City === c.name ? new Html('selected') : ''}>${c.name}</option>`)}</select></label><p class="muted">${M.coming(S.settings.City)}</p>${btn('saveset', 'שמירה', 'main')}</section>
     <section class="card"><label>ערכת נושא בטלפון<select id="theme">${Object.entries(THEMES).map(([k, t]) => h`<option value="${k}" ${document.documentElement.dataset.theme === k ? new Html('selected') : ''}>${t}</option>`)}</select></label></section>
     ${updateCard()}
     <section class="card"><p class="muted">מחוברים בתור <bdi>${user.email}</bdi></p>${btn('logout', 'יציאה מהחשבון')}</section>`, true);
@@ -264,22 +295,27 @@ const acts = {
   async add(d) { const g = M.grant(d.id, +d.m); await live({ [`grants/${g.Id}`]: J(g) }); toast(`נוספו ${d.m} דקות מעכשיו`); },
   async override(d) { const m = d.m === '0' ? 0 : durations[d.id] || 60; await live({ [`overrides/${d.k}/${d.id}`]: m ? J(M.override(d.id, m)) : null }); toast(m ? 'בוצע' : 'בוטל'); },
   edit: (d) => go('user', { id: d.id }),
-  app: () => document.getElementById('apps').insertAdjacentHTML('beforeend', appRow({ Exe: '' }).s),
+  pick: (d) => { view.pick = d.k; el('find').value = el('other').value = ''; drawAll(); el('picker').showModal(); },
+  drop: (d) => setApp(d.k, d.exe, false),
+  other: () => { setApp(view.pick, M.exe(el('other').value), true); el('other').value = ''; drawAll(); },
+  picked: () => el('picker').close(),
   save,
   async remove() { if (!confirm(`למחוק את ${view.policy.DisplayName} מכל המחשבים?`)) return; await live({ [`users/${view.policy.Id}`]: null }); toast('נמחק'); go('home'); },
-  async unpc(d) { if (!confirm(`להסיר את "${d.name}"? ההגבלות האחרונות יישארו בו, אבל הוא לא יתעדכן יותר.`)) return; await set(ref(db, path(`devices/${d.id}`)), null); await live({ [`status/${d.id}`]: null }); toast('הוסר'); },
+  async unpc(d) { if (!confirm(`להסיר את "${d.name}"? ההגבלות האחרונות יישארו בו, אבל הוא לא יתעדכן יותר.`)) return; await set(ref(db, path(`devices/${d.id}`)), null); await live({ [`status/${d.id}`]: null, [`apps/${d.id}`]: null }); toast('הוסר'); },
   async unparent(d) { if (confirm(`להסיר את ${d.name} מניהול המשפחה?`)) await set(ref(db, path(`parents/${d.id}`)), null); },
   async saveset() {
     const w = document.getElementById('warn').value.split(',').map((s) => s.trim()).filter(Boolean);
     if (w.some((x) => !/^\d+$/.test(x) || +x < 1 || +x > 120)) return toast('אזהרות: מספרים בין 1 ל-120');
-    await live({ settings: J({ WarnMinutes: [...new Set(w.map(Number))].sort((a, b) => b - a), SignOutOnAway: !!document.getElementById('away').value }) }); toast('נשמר');
+    await live({ settings: J({ ...S.settings, City: el('city').value, WarnMinutes: [...new Set(w.map(Number))].sort((a, b) => b - a), SignOutOnAway: !!document.getElementById('away').value }) }); toast('נשמר');
   },
 };
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('[data-act]'); if (!b || b.disabled) return;
   b.disabled = true; try { await acts[b.dataset.act](b.dataset); } catch (x) { fail(x); } finally { b.disabled = false; }
 });
-document.addEventListener('change', (e) => { if (e.target.id === 'theme') theme(e.target.value); if (e.target.id === 'by' && e.target.value === 'each') copyWeek(); if (['by', 'holy', 'quota', 'end', 'endapps'].includes(e.target.id)) layout(); if (e.target.dataset.dur) durations[e.target.dataset.dur] = +e.target.value; });
+document.addEventListener('change', (e) => { if (e.target.id === 'theme') theme(e.target.value); if (e.target.id === 'by' && e.target.value === 'each') copyWeek(); if (['by', 'holy', 'quota', 'end', 'endapps', 'sbon', 'saon'].includes(e.target.id)) layout(); if (e.target.dataset.exe) setApp(view.pick, e.target.dataset.exe, e.target.checked); if (e.target.dataset.dur) durations[e.target.dataset.dur] = +e.target.value; });
+
+document.addEventListener('input', (e) => { if (e.target.id === 'find') drawAll(); if (e.target.dataset.min) view.lists.apps[e.target.dataset.min].min = e.target.value; });
 
 start();
 if ('serviceWorker' in navigator && !emu && !native) navigator.serviceWorker.register('sw.js');

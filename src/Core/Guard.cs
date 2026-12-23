@@ -14,7 +14,7 @@ public class Guard(Family family, IPlatform os, Action saveConfig, Action saveSt
         public int? LastLeft;
         public DateTimeOffset LastPoll, LastStart, UiMissingSince;
         public bool? NetBlocked, TaskBlocked;
-        public bool Limited;
+        public bool Limited, Homework;
         public readonly List<string> Notices = new();
         public readonly Dictionary<string, DateTimeOffset> AppNotice = new();
     }
@@ -38,6 +38,8 @@ public class Guard(Family family, IPlatform os, Action saveConfig, Action saveSt
     }
 
     UserPolicy? UserOf(Live l) => family.Config.Users.FirstOrDefault(u => u.Id == l.UserId);
+    /// <summary>ההגדרות שחלות עכשיו: אם הילד נכנס לשיעורי בית, עם המצב הזה דלוק.</summary>
+    static UserPolicy? Active(Live l, UserPolicy? u) => l.Homework && u is { CanChooseHomework: true } ? u.InHomework() : u;
     bool SignedIn(Live l) => l.UserId == ParentId || UserOf(l) is not null;
     bool Unlimited(Live l) => l.UserId == ParentId || UserOf(l)?.Role == Role.Parent;
 
@@ -45,7 +47,7 @@ public class Guard(Family family, IPlatform os, Action saveConfig, Action saveSt
     {
         if (l.UserId is null) return;
         family.Audit(l.UserId == ParentId ? "הורים" : UserOf(l)?.DisplayName ?? "", audit, now);
-        (l.UserId, l.Message, l.LastLeft) = (null, message, null);
+        (l.UserId, l.Message, l.LastLeft, l.Homework) = (null, message, null, false);
         l.Notices.Clear();
     }
 
@@ -92,7 +94,7 @@ public class Guard(Family family, IPlatform os, Action saveConfig, Action saveSt
         var live = Of(s.Id, s.User);
         if (s.Locked && family.Config.SignOutOnAway) SignOut(live, null, "יציאה: Windows ננעל", now);
 
-        var u = UserOf(live);
+        var u = Active(live, UserOf(live));
         var d = u is null ? null : family.Evaluate(u, now);
         if (d is { Allowed: false }) { SignOut(live, d.Reason, $"יציאה: {d.Reason}", now); u = null; d = null; }
 
@@ -111,10 +113,11 @@ public class Guard(Family family, IPlatform os, Action saveConfig, Action saveSt
             if (!live.AppNotice.TryGetValue(name, out var last) || now - last > TimeSpan.FromMinutes(1))
             {
                 live.AppNotice[name] = now;
-                Notify(s, live, $"{Path.GetFileNameWithoutExtension(p.Exe)}: {Reason(u, name, p, now)}", now);
-                family.Audit(u.DisplayName, $"נחסמה תוכנה: {p.Exe}", now);
+                Notify(s, live, $"{family.AppName(p.Exe)}: {Reason(u, name, p, now)}", now);
+                family.Audit(u.DisplayName, $"נחסמה תוכנה: {family.AppName(p.Exe)} ({p.Exe})", now);
             }
         }
+        foreach (var p in procs) if (!p.System && p.Title is { } t) family.SeeApp(p.Exe, t);
         family.AddUsage(u, elapsed.TotalMinutes, procs.Where(p => !p.System).Select(p => p.Exe), now);
     }
 
@@ -156,7 +159,7 @@ public class Guard(Family family, IPlatform os, Action saveConfig, Action saveSt
 
     void Warn(Session s, Live live, Decision d, DateTimeOffset now)
     {
-        if (d.Limited && !live.Limited) Notify(s, live, Family.TimeUpText(UserOf(live)!), now);
+        if (d.Limited && !live.Limited) Notify(s, live, family.TimeUpText(UserOf(live)!), now);
         live.Limited = d.Limited;
         if (!d.Limited && d.MinutesLeft is { } left)
         {
@@ -205,10 +208,14 @@ public class Guard(Family family, IPlatform os, Action saveConfig, Action saveSt
                 }
                 family.AddRequest(me, r.Kind, r.Value ?? "", r.Text ?? "", now, r.Minutes);
                 saveState(); return new();
-            case "theme":
-                if (me is null) throw new UserError("צריך להיכנס קודם");
-                me.Theme = live.Theme = r.Value is { Length: < 30 } v ? v : "clean";
-                saveConfig(); return new();
+            case "homework":                        // מעבר לשיעורי בית ובחזרה, בלי לצאת
+                if (me is not { CanChooseHomework: true }) throw new UserError("ההורים עוד לא בחרו תוכנות לשיעורי בית");
+                if (r.On == live.Homework) return new();
+                if (family.Evaluate(r.On ? me.InHomework() : me, now) is { Allowed: false } no) throw new UserError(no.Reason);
+                (live.Homework, live.LastLeft, live.Limited) = (r.On, null, false);
+                family.Audit(who, r.On ? "מעבר לשיעורי בית" : "סיום שיעורי בית", now);
+                ApplyAccount(live, family.Evaluate(Active(live, me)!, now), now);
+                saveState(); return new();
             case "setup":
                 if (!admin) throw new UserError("את ההגדרה הראשונה עושים מחשבון Windows שהוא מנהל המחשב");
                 var code = family.SetUp(r.NewPassword ?? "", now);
@@ -222,7 +229,7 @@ public class Guard(Family family, IPlatform os, Action saveConfig, Action saveSt
         family.RequireParent(r.Password, who, now);
         switch (r.Cmd)
         {
-            case "view": break;
+            case "view": if (AppsWanted.CurrentCount == 0) AppsWanted.Release(); break;
             case "grant": family.Grant(r.UserId ?? me?.Id ?? "", r.Kind, r.Value ?? "", r.Minutes, now); break;
             case "deny": family.State.Requests.RemoveAll(q => q.Id == r.Value); break;
             case "pause": family.SetOverride(family.State.Pauses, r.UserId ?? "*", r.Minutes, "השהיית חסימות", now); break;
@@ -234,6 +241,7 @@ public class Guard(Family family, IPlatform os, Action saveConfig, Action saveSt
             case "warn":
                 family.Config.WarnMinutes = (r.Warn ?? []).Where(m => m is > 0 and <= 120).Distinct().OrderDescending().ToList();
                 break;
+            case "city": family.Config.City = Shabbat.Find(r.Value).Name; break;
             case "away": family.Config.SignOutOnAway = r.On; break;
             case "parentpassword": family.SetPassword(r.NewPassword ?? ""); family.Audit("הורים", "סיסמת ההורים הוחלפה", now); break;
             default: throw new UserError("פקודה לא מוכרת");
@@ -247,20 +255,22 @@ public class Guard(Family family, IPlatform os, Action saveConfig, Action saveSt
         if (r.UserId == ParentId)
         {
             family.RequireParent(r.Password, "מסך הכניסה", now);
-            (live.UserId, live.Message) = (ParentId, null);
+            (live.UserId, live.Message, live.Homework) = (ParentId, null, false);
             family.Audit("הורים", "כניסה", now);
         }
         else
         {
             var u = family.ById(r.UserId);
             family.CheckUser(u, r.Password, now);
-            var d = family.Evaluate(u, now);
+            if (r.On && !u.CanChooseHomework && !u.HomeworkMode) throw new UserError("ההורים עוד לא בחרו תוכנות לשיעורי בית");
+            bool homework = r.On && u.CanChooseHomework;
+            var d = family.Evaluate(homework ? u.InHomework() : u, now);
             if (!d.Allowed) return new() { Ok = false, Denied = true, Error = d.Reason };
-            (live.UserId, live.Message, live.LastLeft, live.Limited, live.Theme) = (u.Id, null, null, false, u.Theme);
-            family.Audit(u.DisplayName, "כניסה", now);
+            (live.UserId, live.Message, live.LastLeft, live.Limited, live.Theme, live.Homework) = (u.Id, null, null, false, u.Theme, homework);
+            family.Audit(u.DisplayName, homework ? "כניסה לשיעורי בית" : "כניסה", now);
         }
         // מיד, בלי לחכות לסיבוב הבא
-        ApplyAccount(live, UserOf(live) is { } x ? family.Evaluate(x, now) : null, now);
+        ApplyAccount(live, Active(live, UserOf(live)) is { } x ? family.Evaluate(x, now) : null, now);
         saveState();
         return new();
     }
@@ -284,13 +294,16 @@ public class Guard(Family family, IPlatform os, Action saveConfig, Action saveSt
             DisplayName = me?.DisplayName ?? "הורים", NeedsLogin = family.IsSetUp && !SignedIn(live), LoginMessage = live.Message
         };
         if (st.NeedsLogin)
-            st.LoginUsers = family.Config.Users.Select(u => new LoginUser(u.Id, u.DisplayName, u.Role != Role.Guest)).ToList();
+            st.LoginUsers = family.Config.Users.Select(u => new LoginUser(u.Id, u.DisplayName, u.Role != Role.Guest, u.CanChooseHomework)).ToList();
         st.Notices.AddRange(live.Notices);
         live.Notices.Clear();
         if (me is null) return st;
+        (st.HomeworkOffer, st.HomeworkChosen) = (me.CanChooseHomework && !live.Homework, me.CanChooseHomework && live.Homework);
+        me = Active(live, me)!;
         var d = family.Evaluate(me, now);
         (st.Managed, st.Theme, st.MinutesLeft, st.Paused, st.Internet) = (me.Role != Role.Parent, me.Theme, d.MinutesLeft, d.Paused, d.Internet);
-        st.Limited = d.Limited ? Family.TimeUpText(me) : null;
+        st.Limited = d.Limited ? family.TimeUpText(me) : null;
+        if (me is { HomeworkMode: true, Role: not Role.Parent } && d is { Paused: false, Limited: false }) st.Homework = "מצב שיעורי בית" + (me.HomeworkCounts ? "" : ". הזמן לא נספר");
         st.UsedToday = family.UsedToday(me, now);
         st.RequestPending = family.State.Requests.Any(q => q.UserId == me.Id);
         return st;
@@ -299,8 +312,12 @@ public class Guard(Family family, IPlatform os, Action saveConfig, Action saveSt
     ParentView ViewOf(bool admin) => Json.From<ParentView>(Json.To(new ParentView
     {
         Users = family.Config.Users, WarnMinutes = family.Config.WarnMinutes, State = family.State,
-        SignOutOnAway = family.Config.SignOutOnAway, WithPassword = family.Config.UserHashes.Keys.ToList(), WindowsIsAdmin = admin, Cloud = Cloud?.Info
+        SignOutOnAway = family.Config.SignOutOnAway, City = family.Config.City, WithPassword = family.Config.UserHashes.Keys.ToList(), WindowsIsAdmin = admin, Cloud = Cloud?.Info
     }));                                            // עותק, כדי שהשליחה לא תתנגש עם הניטור
+
+    /// <summary>ההורים פתחו את ההגדרות: כדאי לסרוק שוב את התוכנות המותקנות.</summary>
+    public readonly SemaphoreSlim AppsWanted = new(0, 1);
+    public void SetApps(Dictionary<string, string> found) { lock (_lock) family.SetApps(found); }
 
     // ---------- סנכרון ----------
 
@@ -318,7 +335,7 @@ public class Guard(Family family, IPlatform os, Action saveConfig, Action saveSt
         if (!path.StartsWith("grants/") || json is null || before is not null) return;
         var g = Json.From<Grant>(json);
         if (g.Until <= DateTimeOffset.UtcNow || family.Config.Users.FirstOrDefault(u => u.Id == g.UserId) is not { } user) return;
-        var text = $"ההורים אישרו: {Family.KindName(g.Kind)} {g.Value} עד {TimeZoneInfo.ConvertTime(g.Until, family.Zone):HH:mm}";
+        var text = $"ההורים אישרו: {Family.KindName(g.Kind)} {(g.Kind == GrantKind.App ? family.AppName(g.Value) : g.Value)} עד {TimeZoneInfo.ConvertTime(g.Until, family.Zone):HH:mm}";
         foreach (var l in _live.Values)
             if (l.UserId == g.UserId) l.Notices.Add(text);
             else if (l.UserId is null) l.Message = $"{user.DisplayName}, {text}";

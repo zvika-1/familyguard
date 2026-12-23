@@ -82,25 +82,22 @@ public class MainWindow : BaseWindow
         var sub = Text("", "Muted"); sub.HorizontalAlignment = HorizontalAlignment.Center;
         var bar = new ProgressBar { Minimum = 0, Height = 10 }.Res(ForegroundProperty, "Accent");
         var net = Muted(""); var limited = Text("", "Danger", bold: true);
-        var pending = Text("הבקשה נשלחה וממתינה להורים", "Accent");
-        var theme = new ComboBox { ItemsSource = Themes.All.Select(t => t.Name).ToList(), SelectedIndex = Array.FindIndex(Themes.All, t => t.Id == first.Theme), Width = 280 };
-        theme.SelectionChanged += async (_, _) => { var id = Themes.All[theme.SelectedIndex].Id; Themes.Apply(id); await _c.Client.Send(new() { Cmd = "theme", Value = id }); };
+        var pending = Text("הבקשה נשלחה וממתינה להורים", "Accent"); var hw = new HomeworkSwitch(_c);
 
         Set(Col(Title($"{Themes.Current.Icon}שלום {first.DisplayName}"),
-            Card(big, sub, limited, bar, net, Button("יציאה והחלפת משתמש", SignOut)),
+            Card(big, sub, limited, bar, net, hw.View, Button("יציאה והחלפת משתמש", SignOut)),
             Card([Text("בקשה מההורים", bold: true), pending, .. RequestForm(_c, 280, () => { })]),
-            Card(Field("ערכת נושא", theme)),
             Muted("ההורים רואים כמה זמן השתמשת, אילו תוכנות הפעלת ומה נחסם."),
             Button("כניסת הורים", ShowLogin)));
 
         _refresh = st =>
         {
             big.Text = st.Paused || st.MinutesLeft is null ? "∞" : st.MinutesLeft >= 60 ? $"{st.MinutesLeft / 60}:{st.MinutesLeft % 60:00}" : st.MinutesLeft.ToString();
-            sub.Text = st.Paused ? "ההגבלות מושהות כרגע" : st.MinutesLeft is null ? "אין היום הגבלת זמן" : st.MinutesLeft >= 60 ? "שעות נשארו" : "דקות נשארו";
+            sub.Text = st.Paused ? "ההגבלות מושהות כרגע" : st.MinutesLeft is null ? "בלי הגבלת זמן כרגע" : st.MinutesLeft >= 60 ? "שעות נשארו" : "דקות נשארו";
             bar.IsVisible = st.MinutesLeft is not null;
             bar.Maximum = Math.Max(1, st.UsedToday + (st.MinutesLeft ?? 0)); bar.Value = st.UsedToday;
             net.Text = $"היום השתמשת {Dur(st.UsedToday)}. " + (st.Internet ? "האינטרנט פתוח." : "האינטרנט חסום.");
-            pending.IsVisible = st.RequestPending;
+            pending.IsVisible = st.RequestPending; hw.OnStatus(st);
             limited.Text = st.Limited; limited.IsVisible = st.Limited is not null;
         };
     }

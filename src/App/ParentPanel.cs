@@ -44,9 +44,18 @@ public class ParentPanel : DockPanel
         Children.Clear();
         var nav = Row(_tabs.Select((t, i) => (Control)Button(t, () => Show(i), i == _tab ? Look.Primary : Look.Plain)).Append(Button("רענון", Reload)).Append(Button("יציאה", _exit)).ToArray());
         nav.Margin = new(0, 0, 0, 8); _msg.Margin = new(0, 0, 0, 8);
-        SetDock(nav, Dock.Top); SetDock(_msg, Dock.Top);
-        Children.Add(nav); Children.Add(_msg);
-        Children.Add(new ScrollViewer { Content = _edit is not null ? Editor(_edit) : _tab switch { 0 => Home(), 1 => Reports(), _ => Settings() }, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled });
+        SetDock(nav, Dock.Top); SetDock(_msg, _edit is null ? Dock.Top : Dock.Bottom);
+        Children.Add(nav);
+        Control? page = null;
+        if (_edit is not null)
+        {
+            // פס השמירה צף למטה, וההודעות מופיעות ממש מעליו
+            (page, var buttons) = Editor(_edit);
+            var bar = new Border { Child = buttons, Padding = new(0, 8, 0, 0), BorderThickness = new(0, 1, 0, 0) }.Res(Border.BorderBrushProperty, "Line");
+            SetDock(bar, Dock.Bottom); Children.Add(bar);
+        }
+        Children.Add(_msg);
+        Children.Add(new ScrollViewer { Content = page ?? _tab switch { 0 => Home(), 1 => Reports(), _ => Settings() }, Padding = new(0, 0, 12, 0), HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled });
     }
 
     // ---------- המשפחה ----------
@@ -57,7 +66,7 @@ public class ParentPanel : DockPanel
         foreach (var q in _v.State.Requests)
         {
             Button Yes(int m) => Button($"{m} דקות", () => Do(new() { Cmd = "grant", UserId = q.UserId, Kind = q.Kind, Value = q.Value, Minutes = m }, "אושר"), Look.Primary);
-            var card = Card(Text($"{q.UserName} מבקש/ת: {Core.Family.KindName(q.Kind)} {q.Value}{(q.Minutes > 0 ? $", {q.Minutes} דקות" : "")}", bold: true),
+            var card = Card(Text($"{q.UserName} מבקש/ת: {Core.Family.KindName(q.Kind)} {(q.Kind == GrantKind.App ? AppNames.Of(_v.State, q.Value) : q.Value)}{(q.Minutes > 0 ? $", {q.Minutes} דקות" : "")}", bold: true),
                 Text(q.Reason == "" ? "בלי הסבר" : q.Reason, "Muted"), Row(Yes(15), Yes(30), Yes(60), Button("דחייה", () => Do(new() { Cmd = "deny", Value = q.Id }, "נדחה"), Look.Danger)));
             if (q.Kind == GrantKind.Internet && q.Value != "") ((StackPanel)card.Child!).Children.Insert(2, Muted("סינון לפי אתר עוד לא קיים, ולכן אישור פותח את כל האינטרנט לזמן הזה."));
             card.Res(Border.BorderBrushProperty, "Accent"); card.BorderThickness = new(2);
@@ -118,7 +127,8 @@ public class ParentPanel : DockPanel
     }
 
     // ---------- הגדרות משתמש ----------
-    Control Editor(UserPolicy u)
+    /// <summary>מחזיר את ההגדרות, ואת פס השמירה שנשאר תמיד למטה.</summary>
+    (Control Body, Control Bar) Editor(UserPolicy u)
     {
         var name = Input("", text: u.DisplayName);
         var role = new ComboBox { ItemsSource = new[] { "ילד/ה", "אורח", "הורה (בלי הגבלות)" }, SelectedIndex = (int)u.Role };
@@ -162,29 +172,25 @@ public class ParentPanel : DockPanel
         var end = new ComboBox { ItemsSource = new[] { "המחשב ננעל, וחוזרים למסך הכניסה", "נשארים מחוברים, עם הגבלות" }, SelectedIndex = (int)u.TimeUp };
         var endNet = Check("האינטרנט מתנתק", u.TimeUpNoInternet);
         var endApps = new ComboBox { ItemsSource = new[] { "כל התוכנות נפתחות", "רק התוכנות שברשימה (רשימה לבנה)", "הכול חוץ מהתוכנות שברשימה (רשימה שחורה)" }, SelectedIndex = (int)u.TimeUpApps };
-        var endList = Input("winword.exe, calc.exe", 420, text: string.Join(", ", u.TimeUpList)); endList.FlowDirection = FlowDirection.LeftToRight;
+        var endList = new AppPicker(_v.State, u.TimeUpList);
         var endBox = Col(endNet, Field("תוכנות אחרי שנגמר הזמן", endApps), endList);
         void EndLayout() { endBox.IsVisible = end.SelectedIndex == 1; endList.IsVisible = endApps.SelectedIndex > 0; }
         end.SelectionChanged += (_, _) => EndLayout(); endApps.SelectionChanged += (_, _) => EndLayout(); EndLayout();
-        static List<string> Exes(TextBox t) => (t.Text ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Select(PolicyEngine.NormalizeExe).Distinct().ToList();
 
-        var apps = Col(); var rows = new List<(TextBox Exe, TextBox Min, Control Row)>();
-        void AddApp(string exe, string min)
-        {
-            var e = Input("למשל game.exe", text: exe); e.FlowDirection = FlowDirection.LeftToRight; var m = Input("ריק = חסום", 130, text: min);
-            Control row = null!; row = Row(e, m, Text("דקות ביום"), Button("הסרה", () => { apps.Children.Remove(row); rows.RemoveAll(x => x.Row == row); }));
-            rows.Add((e, m, row)); apps.Children.Add(row);
-        }
-        foreach (var a in u.Apps) AddApp(a.Exe, a.DailyMinutes?.ToString() ?? "");
-        var seen = _v.State.Usage.GetValueOrDefault(u.Id)?.Values.Concat(_v.State.OtherUsage.GetValueOrDefault(u.Id)?.Values.AsEnumerable() ?? []).SelectMany(x => x.Apps.Keys).Distinct(StringComparer.OrdinalIgnoreCase).Order().Take(40).ToList() ?? [];
-        var hw = Check("מצב שיעורי בית: רק התוכנות האלה נפתחות", u.HomeworkMode);
-        var hwApps = Input("winword.exe, chrome.exe", 420, text: string.Join(", ", u.HomeworkApps)); hwApps.FlowDirection = FlowDirection.LeftToRight;
+        var apps = new AppPicker(_v.State, u.Apps, minutes: true);
+        var hw = Check("מצב שיעורי בית דלוק תמיד", u.HomeworkMode); var hwNet = Check("האינטרנט מנותק", u.HomeworkNoInternet); var hwCount = Check("הזמן נספר בזמן השימוש היומי והשבועי", u.HomeworkCounts);
+        var hwApps = new AppPicker(_v.State, u.HomeworkApps);
+        // כניסת שבת וצאת שבת
+        var before = Check("ביום שישי, סוף השימוש לפני כניסת שבת:", u.ShabbatBefore is not null); var beforeMin = Input("30", 80, text: (u.ShabbatBefore ?? 30).ToString());
+        var after = Check("במוצאי שבת, תחילת השימוש אחרי צאת שבת:", u.ShabbatAfter is not null); var afterMin = Input("30", 80, text: (u.ShabbatAfter ?? 30).ToString());
+        void Tie(CheckBox c, TextBox t) { t.IsEnabled = c.IsChecked == true; c.IsCheckedChanged += (_, _) => t.IsEnabled = c.IsChecked == true; }
+        Tie(before, beforeMin); Tie(after, afterMin);
         var pw = Input("לפחות 4 תווים", password: true);
 
-        int? Num(TextBox t, string what)
+        int? Num(string? t, string what)
         {
-            if (string.IsNullOrWhiteSpace(t.Text)) return null;
-            return int.TryParse(t.Text, out var n) && n is >= 0 and <= 10080 ? n : throw new UserError($"{what}: צריך לכתוב מספר דקות");
+            if (string.IsNullOrWhiteSpace(t)) return null;
+            return int.TryParse(t, out var n) && n is >= 0 and <= 10080 ? n : throw new UserError($"{what}: צריך לכתוב מספר דקות");
         }
         async Task Save()
         {
@@ -192,21 +198,24 @@ public class ParentPanel : DockPanel
             {
                 u.DisplayName = name.Text ?? ""; u.Role = (Role)role.SelectedIndex; u.Enabled = enabled.IsChecked == true; u.InternetEnabled = net.IsChecked == true;
                 u.Theme = Themes.All[theme.SelectedIndex].Id; u.HolidaysLikeShabbat = holy.IsChecked == true;
-                u.WeeklyMinutes = Weekly() ? Num(weekly, "זמן שבועי") ?? throw new UserError("צריך לכתוב כמה דקות בשבוע") : null;
+                u.WeeklyMinutes = Weekly() ? Num(weekly.Text, "זמן שבועי") ?? throw new UserError("צריך לכתוב כמה דקות בשבוע") : null;
                 if (Groups()) CopyWeek();
                 u.Hours.Clear(); u.DailyMinutes.Clear();
                 for (int d = 0; d < 7; d++)
                 {
                     if (allow[d].IsChecked != true) { u.Hours[d] = []; continue; }
                     if (HoursText.Parse(hours[d].Text ?? "") is { Count: > 0 } r) u.Hours[d] = r;
-                    if (Daily() && Num(daily[d], "יום " + Days[d]) is { } n) u.DailyMinutes[d] = n;
+                    if (Daily() && Num(daily[d].Text, "יום " + Days[d]) is { } n) u.DailyMinutes[d] = n;
                 }
                 if (Daily() && u.DailyMinutes.Count == 0) throw new UserError("צריך לכתוב כמה דקות ביום");
-                (u.TimeUp, u.TimeUpNoInternet, u.TimeUpApps, u.TimeUpList) = ((TimeUp)end.SelectedIndex, endNet.IsChecked == true, (TimeUpApps)endApps.SelectedIndex, Exes(endList));
-                if (u.TimeUp == TimeUp.Limit && u.TimeUpApps != TimeUpApps.All && u.TimeUpList.Count == 0) throw new UserError("כשנגמר הזמן: צריך לכתוב לפחות תוכנה אחת ברשימה");
-                u.Apps = rows.Where(x => !string.IsNullOrWhiteSpace(x.Exe.Text)).Select(x => new AppRule { Exe = PolicyEngine.NormalizeExe(x.Exe.Text!), DailyMinutes = Num(x.Min, x.Exe.Text!) }).ToList();
+                (u.TimeUp, u.TimeUpNoInternet, u.TimeUpApps, u.TimeUpList) = ((TimeUp)end.SelectedIndex, endNet.IsChecked == true, (TimeUpApps)endApps.SelectedIndex, endList.Exes);
+                if (u.TimeUp == TimeUp.Limit && u.TimeUpApps != TimeUpApps.All && u.TimeUpList.Count == 0) throw new UserError("כשנגמר הזמן: צריך לבחור לפחות תוכנה אחת ברשימה");
+                u.Apps = apps.Items.Select(x => new AppRule { Exe = x.Exe, DailyMinutes = Num(x.Minutes, x.Name) }).ToList();
                 u.HomeworkMode = hw.IsChecked == true;
-                u.HomeworkApps = Exes(hwApps);
+                (u.HomeworkApps, u.HomeworkNoInternet, u.HomeworkCounts) = (hwApps.Exes, hwNet.IsChecked == true, hwCount.IsChecked == true);
+                if (u.HomeworkMode && u.HomeworkApps.Count == 0) throw new UserError("שיעורי בית: צריך לבחור לפחות תוכנה אחת");
+                int? Minutes(CheckBox c, TextBox t) => c.IsChecked != true ? null : Num(t.Text, "זמני שבת") is { } n and <= 1440 ? n : throw new UserError("זמני שבת: צריך מספר דקות בין 0 ל-1440");
+                (u.ShabbatBefore, u.ShabbatAfter) = (Minutes(before, beforeMin), Minutes(after, afterMin));
             }
             catch (UserError e) { _msg.Res(TextBlock.ForegroundProperty, "Danger"); _msg.Text = e.Message; return; }
             var keep = _edit; _edit = null;
@@ -219,16 +228,15 @@ public class ParentPanel : DockPanel
             _edit = null; await Do(new() { Cmd = "removeuser", UserId = u.Id }, "המשתמש הוסר");
         }, Look.Danger);
 
-        var res = Col(Row(Button("שמירה", Save, Look.Primary), Button("ביטול", () => Show(0))),
-            Card(Text("פרטים", bold: true), Row(Field("שם לתצוגה", name), Field("סוג", role), Field("ערכת נושא", theme)), Field(_v.WithPassword.Contains(u.Id) ? "סיסמה חדשה (ריק = בלי שינוי)" : "סיסמה", pw), Row(enabled, net)),
+        var res = Col(Card(Text("פרטים", bold: true), Row(Field("שם לתצוגה", name), Field("סוג", role), Field("ערכת נושא", theme)), Field(_v.WithPassword.Contains(u.Id) ? "סיסמה חדשה (ריק = בלי שינוי)" : "סיסמה", pw), Row(enabled, net)),
             Card(Text("זמן שימוש", bold: true), quota, weekBox),
-            Card(Text("שעות וימים", bold: true), by, grid, holy, Muted("מותר לכתוב כמה טווחים עם פסיק. החגים מחושבים לפי הלוח העברי, והיום מתחלף בחצות.")),
+            Card(Text("שעות וימים", bold: true), by, grid, holy, Row(before, beforeMin, Text("דקות")), Row(after, afterMin, Text("דקות")),
+                Muted(Shabbat.Coming(DateTime.Now, _v.City, TimeZoneInfo.Local) + ". את העיר משנים בהגדרות הכלליות. אחרי צאת שבת נפתח גם אם \"שבת\" לא מסומנת כמותרת, ועד אז סגור."), Muted("מותר לכתוב כמה טווחים עם פסיק. החגים מחושבים לפי הלוח העברי, והיום מתחלף בחצות.")),
             Card(Text("מה קורה כשנגמר הזמן", bold: true), Muted("גם מחוץ לשעות הפעילות. \"נעילה עכשיו\" של ההורים נועלת תמיד לגמרי."), end, endBox),
-            Card(Text("תוכנות", bold: true), Muted("בלי מספר דקות התוכנה חסומה לגמרי."), apps, Button("הוספת תוכנה", () => AddApp("", ""))),
-            Card(hw, hwApps),
+            Card(Text("תוכנות", bold: true), Muted("בלי מספר דקות התוכנה חסומה לגמרי."), apps),
+            Card(Text("שיעורי בית", bold: true), Muted("רק התוכנות שתבחרו כאן נפתחות. אחרי שתבחרו, הילד יוכל להיכנס לשיעורי בית בעצמו ולחזור. אם הזמן לא נספר, אפשר להמשיך בשיעורי בית גם כשזמן השימוש נגמר, בתוך שעות הפעילות."), hwApps, hwNet, hwCount, hw),
             del);
-        if (seen.Count > 0) ((StackPanel)((Border)res.Children[5]).Child!).Children.AddRange([Muted("תוכנות שהופעלו לאחרונה (לחיצה מוסיפה):"), Row(seen.Select(s => (Control)Button(s, () => AddApp(s, ""))).ToArray())]);
-        return res;
+        return (res, Row(Button("שמירה", Save, Look.Primary), Button("ביטול", () => Show(0))));
     }
 
     // ---------- דוחות ----------
@@ -239,10 +247,10 @@ public class ParentPanel : DockPanel
         foreach (var u in _v.Users.Where(u => u.Role != Role.Parent))
         {
             var use = days.Select(d => PolicyEngine.Usage(_v.State, u.Id, PolicyEngine.DayKey(d))).ToList();
-            var c = Card(Text(u.DisplayName, bold: true), Text($"היום {Dur(use[0].Minutes)}, ב-7 הימים האחרונים {Dur(use.Sum(x => x.Minutes))}"));
+            var c = Card(Text(u.DisplayName, bold: true), Text($"היום {Dur(use[0].Minutes)}, ב-7 הימים האחרונים {Dur(use.Sum(x => x.Minutes))}" + (use.Sum(x => x.Homework) is > 0 and var study ? $", ועוד {Dur(study)} שיעורי בית שלא נספרו" : "")));
             var p = (StackPanel)c.Child!;
             foreach (var a in use.SelectMany(x => x.Apps).GroupBy(x => x.Key, StringComparer.OrdinalIgnoreCase).Select(g => (g.Key, Sum: g.Sum(x => x.Value))).OrderByDescending(x => x.Sum).Take(12))
-                p.Children.Add(Row(Text(Path.GetFileNameWithoutExtension(a.Key)), Muted(Dur(a.Sum))));
+                p.Children.Add(Row(Text(AppNames.Of(_v.State, a.Key)), Muted(Dur(a.Sum))));
             col.Children.Add(c);
         }
         var log = Card(Text("יומן", bold: true));
@@ -258,6 +266,8 @@ public class ParentPanel : DockPanel
         var warn = Input("5, 1", text: string.Join(", ", _v.WarnMinutes)); var p1 = Input("לפחות 6 תווים", password: true); var p2 = Input("שוב", password: true);
         var away = new ComboBox { ItemsSource = new[] { "יוצאים מהמשתמש וחוזרים למסך הכניסה", "ממשיכים עם המשתמש האחרון" }, SelectedIndex = _v.SignOutOnAway ? 0 : 1 };
         away.SelectionChanged += async (_, _) => await Do(new() { Cmd = "away", On = away.SelectedIndex == 0 }, "נשמר");
+        var city = new ComboBox { ItemsSource = Shabbat.Cities.Select(c => c.Name).ToList(), SelectedIndex = Array.IndexOf(Shabbat.Cities, Shabbat.Find(_v.City)) };
+        city.SelectionChanged += async (_, _) => await Do(new() { Cmd = "city", Value = Shabbat.Cities[city.SelectedIndex].Name }, "נשמר");
         return Col(Card(Text("אזהרות לפני סיום הזמן", bold: true), Muted("כמה דקות לפני הסוף תקפוץ הודעה. אפשר כמה מספרים, עם פסיק ביניהם."), warn,
                 Button("שמירה", async () =>
                 {
@@ -265,6 +275,7 @@ public class ParentPanel : DockPanel
                     if (parts.Any(x => !int.TryParse(x, out var n) || n is < 1 or > 120)) { _msg.Res(TextBlock.ForegroundProperty, "Danger"); _msg.Text = "צריך לכתוב מספרים בין 1 ל-120"; return; }
                     await Do(new() { Cmd = "warn", Warn = parts.Select(int.Parse).ToList() }, "נשמר");
                 }, Look.Primary)),
+            Card(Text("זמני שבת", bold: true), Field("העיר שלפיה מחשבים כניסת שבת וצאת שבת", city), Muted(Shabbat.Coming(DateTime.Now, _v.City, TimeZoneInfo.Local) + $". הכניסה היא {Shabbat.Find(_v.City).Candles} דקות לפני השקיעה.")),
             Card(Text("אחרי מצב שינה, מסך כבוי או נעילה", bold: true), Muted("כשהמסך כבוי הזמן לא נספר."), away),
             Update(), Cloud(), Windows(),
             Card(Text("החלפת סיסמת ההורים", bold: true), Row(p1, p2),

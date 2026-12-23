@@ -62,9 +62,10 @@ public class Family(FamilyConfig config, FamilyState state)
         Throttle.Reset(key);
     }
 
-    public Decision Evaluate(UserPolicy u, DateTimeOffset now) => PolicyEngine.Evaluate(u, State, now, Zone);
+    public Decision Evaluate(UserPolicy u, DateTimeOffset now) => PolicyEngine.Evaluate(u, State, now, Zone, Shabbat.Find(Config.City));
     public string? AppBlockReason(UserPolicy u, string exe, DateTimeOffset now) =>
-        PolicyEngine.AppBlockReason(u, State, exe, now, Zone);
+        PolicyEngine.AppBlockReason(u, State, exe, now, Zone, Shabbat.Find(Config.City));
+    public string AppName(string exe) => AppNames.Of(State, exe);
 
     public string DayOf(DateTimeOffset t) => PolicyEngine.DayKey(TimeZoneInfo.ConvertTime(t, Zone).DateTime);
 
@@ -82,7 +83,7 @@ public class Family(FamilyConfig config, FamilyState state)
     public void AddUsage(UserPolicy u, double minutes, IEnumerable<string> apps, DateTimeOffset now)
     {
         var d = Today(u, now);
-        if (Evaluate(u, now) is { Paused: false, Limited: false }) d.Minutes += minutes;
+        if (Evaluate(u, now) is { Paused: false, Limited: false }) { if (u.FreeHomework) d.Homework += minutes; else d.Minutes += minutes; }
         foreach (var a in apps.Select(PolicyEngine.NormalizeExe).Distinct())
             d.Apps[a] = d.Apps.GetValueOrDefault(a) + minutes;
     }
@@ -94,7 +95,7 @@ public class Family(FamilyConfig config, FamilyState state)
         if (kind == GrantKind.App && string.IsNullOrWhiteSpace(value)) throw new UserError("חסר שם תוכנה");
         State.Grants.Add(new() { UserId = u.Id, Kind = kind, Value = value, Until = now.AddMinutes(minutes) });
         State.Requests.RemoveAll(r => r.UserId == u.Id && r.Kind == kind && (kind != GrantKind.App || r.Value == value));
-        Audit(u.DisplayName, $"אושר: {KindName(kind)} {value} ל-{minutes} דקות", now);
+        Audit(u.DisplayName, $"אושר: {KindName(kind)} {(kind == GrantKind.App ? AppName(value) : value)} ל-{minutes} דקות", now);
     }
 
     public void AddRequest(UserPolicy u, GrantKind kind, string value, string reason, DateTimeOffset now, int minutes = 0)
@@ -130,6 +131,7 @@ public class Family(FamilyConfig config, FamilyState state)
             throw new UserError("כבר יש משתמש בשם הזה");
         foreach (var r in u.Hours.Values.SelectMany(x => x))
             if (r.Start < 0 || r.End > 1440 || r.Start >= r.End) throw new UserError("טווח שעות לא תקין");
+        if (u.ShabbatBefore is < 0 or > 1440 || u.ShabbatAfter is < 0 or > 1440) throw new UserError("זמני שבת: צריך מספר דקות בין 0 ל-1440");
         if (string.IsNullOrEmpty(password)) password = null;
         if (password is { Length: < 4 }) throw new UserError("הסיסמה צריכה לפחות 4 תווים");
         int i = Config.Users.FindIndex(o => o.Id == u.Id);
@@ -201,13 +203,21 @@ public class Family(FamilyConfig config, FamilyState state)
     public static string KindName(GrantKind k) => k switch
     { GrantKind.Time => "תוספת זמן", GrantKind.App => "תוכנה", _ => "אינטרנט" };
     /// <summary>מה הילד רואה כשנגמר הזמן והוא נשאר מחובר.</summary>
-    public static string TimeUpText(UserPolicy u)
+    public string TimeUpText(UserPolicy u)
     {
-        var apps = string.Join(", ", u.TimeUpList.Select(a => Path.GetFileNameWithoutExtension(a)));
+        var apps = string.Join(", ", u.TimeUpList.Select(AppName));
         return "הזמן נגמר." + (u.TimeUpNoInternet ? " האינטרנט מנותק." : "") + u.TimeUpApps switch
         { TimeUpApps.Only => apps == "" ? " אי אפשר לפתוח תוכנות." : $" אפשר להשתמש רק ב: {apps}.", TimeUpApps.Except when apps != "" => $" התוכנות האלה סגורות: {apps}.", _ => "" };
     }
-    static string Cut(string s, int n) => s.Length <= n ? s : s[..n];
+    /// <summary>רשימת התוכנות המותקנות, אחרי סריקה.</summary>
+    public void SetApps(Dictionary<string, string> found) => State.Apps = found.Take(600).ToDictionary(x => PolicyEngine.NormalizeExe(x.Key), x => Cut(x.Value, 80));
+    /// <summary>תוכנה שהופעלה ואין לה קיצור דרך, למשל משחק של Steam: זוכרים את השם שרשום בה.</summary>
+    public void SeeApp(string exe, string title)
+    {
+        exe = PolicyEngine.NormalizeExe(exe);
+        if (title.Trim() is { Length: > 0 } t && !State.Apps.ContainsKey(exe) && !State.SeenApps.ContainsKey(exe) && State.SeenApps.Count < 300) State.SeenApps[exe] = Cut(t, 80);
+    }
+    internal static string Cut(string s, int n) => s.Length <= n ? s : s[..n];
 }
 
 /// <summary>שגיאה שמותר להציג למשתמש כמו שהיא.</summary>

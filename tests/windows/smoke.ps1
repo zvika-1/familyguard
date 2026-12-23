@@ -68,7 +68,7 @@ function Shot($n) {
 }
 # כמה מתוך 9 נקודות על המסך מכוסות בחלון של Family Guard (פינות, קצוות, מרכז, שורת המשימות)
 function Covered {
-  (KidDo 'Add-Type -A System.Windows.Forms; Add-Type -Name U -Namespace W -MemberDefinition ''[DllImport("user32")] public static extern IntPtr WindowFromPoint(long p); [DllImport("user32")] public static extern int GetWindowThreadProcessId(IntPtr h, out int pid); [DllImport("user32")] public static extern bool SetProcessDPIAware();''; [void][W.U]::SetProcessDPIAware(); $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $n = 0; foreach ($x in 3, [int]($b.Width/2), ($b.Width-4)) { foreach ($y in 3, [int]($b.Height/2), ($b.Height-4)) { $id = 0; [void][W.U]::GetWindowThreadProcessId([W.U]::WindowFromPoint(([long]$y -shl 32) -bor $x), [ref]$id); if ((Get-Process -Id $id).ProcessName -eq "FamilyGuard.App") { $n++ } } }; $id = 0; [void][W.U]::GetWindowThreadProcessId([W.U]::WindowFromPoint(([long]45 -shl 32) -bor ($b.Width - 100)), [ref]$id); @{ widget = (Get-Process -Id $id).ProcessName -eq "FamilyGuard.App"; n = $n; size = "$($b.Width)x$($b.Height)" }')
+  (KidDo 'Add-Type -A System.Windows.Forms; Add-Type -Name U -Namespace W -MemberDefinition ''[DllImport("user32")] public static extern IntPtr WindowFromPoint(long p); [DllImport("user32")] public static extern int GetWindowThreadProcessId(IntPtr h, out int pid); [DllImport("user32")] public static extern bool SetProcessDPIAware(); [DllImport("user32")] public static extern IntPtr GetAncestor(IntPtr h, int f); [DllImport("user32")] public static extern IntPtr GetWindow(IntPtr h, int c); [DllImport("user32")] public static extern int GetWindowLong(IntPtr h, int i);''; [void][W.U]::SetProcessDPIAware(); $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $n = 0; foreach ($x in 3, [int]($b.Width/2), ($b.Width-4)) { foreach ($y in 3, [int]($b.Height/2), ($b.Height-4)) { $id = 0; [void][W.U]::GetWindowThreadProcessId([W.U]::WindowFromPoint(([long]$y -shl 32) -bor $x), [ref]$id); if ((Get-Process -Id $id).ProcessName -eq "FamilyGuard.App") { $n++ } } }; $id = 0; [void][W.U]::GetWindowThreadProcessId([W.U]::WindowFromPoint(([long]45 -shl 32) -bor ($b.Width - 100)), [ref]$id); $h = [W.U]::GetAncestor([W.U]::WindowFromPoint(([long]45 -shl 32) -bor ($b.Width - 100)), 2); @{ bar = [W.U]::GetWindow($h, 4) -eq [IntPtr]::Zero -and -not ([W.U]::GetWindowLong($h, -20) -band 0x80); widget = (Get-Process -Id $id).ProcessName -eq "FamilyGuard.App"; n = $n; size = "$($b.Width)x$($b.Height)" }')
 }
 $cred = [pscredential]::new('fgfam', (ConvertTo-SecureString $pw -AsPlainText -Force))
 function KidWeb { (Start-Process "$env:SystemRoot\System32\curl.exe" '-s -m 10 --retry 2 --retry-all-errors -o NUL https://www.microsoft.com' -Credential $cred -WorkingDirectory C:\ -Wait -PassThru).ExitCode -eq 0 }
@@ -90,7 +90,7 @@ Check (-not (KidDo 'Send @{ Cmd = "login"; UserId = "dan"; Password = "0000" }')
 Check (KidDo 'Send @{ Cmd = "login"; UserId = "dan"; Password = "1111" }').Ok 'child signs in'
 Check (WaitFor 6 { KidWeb }) 'child online'; Shot 'windows-child'
 $v = Covered; Check ($null -ne $v -and $v.n -eq 0) "desktop is free for the child ($($v.n)/9)"
-Check ($v.widget) 'timer square is shown on top'
+Check ($v.widget) 'timer square is shown on top'; Check ($v.bar) 'timer square has a taskbar button'
 KidRun 'fg1' 'notepad.exe'; KidRun 'fg2' 'C:\fgtmp\fgtest.exe' '-n 600 127.0.0.1'; KidRun 'fg3' 'C:\fgtmp\fgfree.exe' '-n 600 127.0.0.1'
 Check (WaitFor 10 { KidProc 'fgfree' }) 'allowed program opens'; Start-Sleep 8
 Check (-not (KidProc 'notepad')) 'blocked program closed'; Check (-not (KidProc 'fgtest')) 'program over its limit closed'; Check (KidProc 'fgfree') 'other program left alone'
@@ -115,6 +115,16 @@ $r = Parent @{ Cmd = 'saveuser'; User = @{ DisplayName = 'Dan'; Id = 'dan'; Dail
 Check (KidDo 'Send @{ Cmd = "login"; UserId = "dan"; Password = "1111" }').Ok 'child signs in after time is up'
 KidRun 'fg4' 'C:\fgtmp\fgtest.exe' '-n 600 127.0.0.1'; Start-Sleep 8; $st = KidStatus; Shot 'windows-limited'
 Check (-not $st.NeedsLogin -and [bool]$st.Limited) 'stays signed in with limits'; Check (KidProc 'fgfree') 'white list program stays open'; Check (-not (KidProc 'fgtest')) 'other program closed'; Check (-not (KidWeb)) 'offline after time is up'
+# שיעורי בית: הילד נכנס בעצמו, גם כשהזמן הרגיל נגמר
+KidDo 'Send @{ Cmd = "logout" }' | Out-Null
+$r = Parent @{ Cmd = 'saveuser'; User = @{ DisplayName = 'Dan'; Id = 'dan'; DailyMinutes = $zero; HomeworkApps = @('fgfree.exe'); HomeworkNoInternet = $true; HomeworkCounts = $false } }; Check ($r.Ok) "homework saved $($r.Error)"
+Check ((KidDo 'Send @{ Cmd = "login"; UserId = "dan"; Password = "1111" }').Denied) 'no regular time left'
+Check (KidDo 'Send @{ Cmd = "login"; UserId = "dan"; Password = "1111"; On = $true }').Ok 'child enters homework'
+KidRun 'fg5' 'C:\fgtmp\fgtest.exe' '-n 600 127.0.0.1'; Start-Sleep 8; $st = KidStatus; Shot 'windows-homework'
+Check ([bool]$st.HomeworkChosen -and -not $st.NeedsLogin) 'homework stays open'; Check (KidProc 'fgfree') 'homework program stays'; Check (-not (KidProc 'fgtest')) 'other program closed in homework'; Check (-not (KidWeb)) 'homework is offline'
+$apps = (Parent @{ Cmd = 'view' }).Parent.State.Apps; $names = @($apps.PSObject.Properties | ForEach-Object { "$($_.Name)=$($_.Value)" })
+"note: $($names.Count) programs: $($names -join '; ')"
+Check ($names.Count -gt 5 -and [bool]$apps.'chrome.exe') 'installed programs listed by name'
 KidDo 'Send @{ Cmd = "logout" }' | Out-Null; Check (KidDo 'Send @{ Cmd = "login"; UserId = "guest" }').Ok 'guest signs in without password'
 Check (-not (KidDo 'Send @{ Cmd = "view"; Password = "1111" }').Ok) 'child cannot open parent settings'
 

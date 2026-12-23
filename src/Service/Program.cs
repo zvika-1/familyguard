@@ -73,6 +73,7 @@ namespace FamilyGuard.Service
                 guard.Cloud = new CloudSync(guard, CloudConfig.Load(Path.Combine(AppContext.BaseDirectory, "cloud-config.json")), linked, link.Save, Log);
                 var cloud = guard.Cloud.Run(stop);
 
+                var apps = ScanApps(guard, stop);
                 var pipes = Enumerable.Range(0, 8).Select(i => Serve(guard, i == 0, stop)).ToArray();
                 try { Native.WatchDisplay(on => { Log(on ? "המסך דלוק" : "המסך כבוי"); Task.Run(() => guard.DisplayChanged(on, DateTimeOffset.UtcNow)); }); }
                 catch (Exception e) { Log("מעקב מסך: " + e); }
@@ -89,9 +90,27 @@ namespace FamilyGuard.Service
                     try { await Task.Delay(Interval, stop); } catch (OperationCanceledException) { }
                 }
                 guard.SaveNow();
-                await Task.WhenAll([.. pipes, cloud]);
+                await Task.WhenAll([.. pipes, cloud, apps]);
             }
             catch (Exception e) { Log("תקלה חמורה: " + e); Environment.Exit(1); }      // Windows יפעיל מחדש
+        }
+
+        /// <summary>התוכנות המותקנות: בהפעלה, פעם בשעה, וכשההורים פותחים את ההגדרות.</summary>
+        static async Task ScanApps(Guard guard, CancellationToken stop)
+        {
+            int last = -1;
+            while (!stop.IsCancellationRequested)
+            {
+                try
+                {
+                    var found = await Task.Run(() => InstalledApps.Scan(last < 0 ? Log : _ => { }), stop);
+                    guard.SetApps(found);
+                    if (found.Count != last) Log($"נמצאו {last = found.Count} תוכנות מותקנות");
+                }
+                catch (OperationCanceledException) { break; }
+                catch (Exception e) { Log("תוכנות מותקנות: " + e); }
+                try { await Task.Delay(TimeSpan.FromMinutes(1), stop); await guard.AppsWanted.WaitAsync(TimeSpan.FromHours(1), stop); } catch (OperationCanceledException) { }
+            }
         }
 
         static NamedPipeServerStream NewPipe(bool first)
