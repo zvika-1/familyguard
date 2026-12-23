@@ -13,6 +13,7 @@ AppBuilder.Configure<GuardApp>().UseSkia().UseHeadless(new() { UseHeadlessDrawin
 
 void Pump() { for (int i = 0; i < 5; i++) { Dispatcher.UIThread.RunJobs(); AvaloniaHeadlessPlatform.ForceRenderTimerTick(); } }
 void Shot(Window w, string n) { Pump(); w.CaptureRenderedFrame()!.Save(Path.Combine(dir, n + ".png")); Console.WriteLine("shot " + n); }
+void ShutDownTest(Action a) => Ui.ShutDown = a;
 IEnumerable<T> All<T>(Window w) where T : Visual { Pump(); return w.GetVisualDescendants().OfType<T>(); }
 void Click(Window w, string text)
 {
@@ -117,6 +118,8 @@ var dir2 = Path.Combine(Path.GetTempPath(), "fg-" + Guid.NewGuid().ToString("N")
 WidgetWindow Widget() { var x = new WidgetWindow(k, S(), dir2); x.Show(); Pump(); return x; }
 c.Family.State.Grants.Clear(); c.Family.State.Requests.Clear(); c.ByName("דן").Hours.Clear(); c.ByName("דן").TimeUp = TimeUp.Lock; _ = c.Send(new() { Cmd = "login", UserId = c.ByName("דן").Id, Password = "1234" });
 var wd = Widget(); Expect(wd.ShowInTaskbar, "ריבוע: מופיע בשורת המשימות"); Click(wd, "מעבר לשיעורי בית"); Expect(S().HomeworkChosen, "מעבר לשיעורי בית"); for (int i = 0; i < 5; i++) Pump(); wd.OnStatus(S()); Shot(wd, "10-widget-homework"); Click(wd, "סיום שיעורי בית"); wd.OnStatus(S()); Expect(!S().HomeworkChosen, "חזרה משיעורי בית"); Expect(wd.Topmost && Has(wd, "נשאר") && Has(wd, "היום השתמשת 0:55"), "ריבוע: זמן שנשאר ושעבר"); Shot(wd, "10-widget");
+int offs = 0; ShutDownTest(() => offs++); Click(wd, "כיבוי המחשב"); Expect(offs == 0 && All<Button>(wd).Any(b => b.Content is "לכבות? ללחוץ שוב"), "כיבוי: דורש אישור"); Click(wd, "לכבות?"); Expect(offs == 1, "כיבוי אחרי אישור");
+Click(wd, "יציאה"); Expect(S().NeedsLogin, "ריבוע: יציאה מהמשתמש"); _ = c.Send(new() { Cmd = "login", UserId = c.ByName("דן").Id, Password = "1234" });
 Click(wd, "בקשה מההורים"); var kc = All<ComboBox>(wd).First(); kc.SelectedIndex = 1; Pump(); Click(wd, "שליחת בקשה"); Expect(Has(wd, "איזה אתר"), "ריבוע: אתר חובה");
 All<TextBox>(wd).First(x => x.Watermark == "www.example.com").Text = "wikipedia.org"; Shot(wd, "10-widget-request"); Click(wd, "שליחת בקשה");
 Expect(c.Family.State.Requests.Single() is { Kind: GrantKind.Internet, Value: "wikipedia.org", Minutes: 30 }, "ריבוע: בקשת אתר נשלחה");

@@ -46,7 +46,7 @@ public class WidgetWindow : BaseWindow
 
         _form = Col(RequestForm(c, 220, () => { _asking = false; Apply(); }));
         _hw = new(c);
-        _details = Col(_bar, _used, _limited, _hw.View, _pending, _ask, _form); _details.Spacing = 6; _details.Width = 236;
+        _details = Col(_bar, _used, _limited, _hw.View, _pending, _ask, _form, ExitButtons(c)); _details.Spacing = 6; _details.Width = 236;
         var card = Card(head, _details); card.Padding = new(12, 8); card.Res(Border.BorderBrushProperty, "Accent"); card.BorderThickness = new(2);
         Content = card;
 

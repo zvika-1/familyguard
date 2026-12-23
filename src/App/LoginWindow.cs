@@ -36,7 +36,7 @@ public class LoginWindow : CoverWindow
     public LoginWindow(Controller c)
     {
         _c = c;
-        var off = Button("כיבוי המחשב", () => { if (OperatingSystem.IsWindows() && !Program.Demo) Process.Start(new ProcessStartInfo("shutdown", "/s /t 0") { CreateNoWindow = true }); });
+        var off = Button("כיבוי המחשב", ShutDown);
         var bottom = Row(off, _clock); bottom.HorizontalAlignment = HorizontalAlignment.Center; bottom.Margin = new(0, 0, 0, 24);
         DockPanel.SetDock(bottom, Dock.Bottom);
         _body.HorizontalAlignment = HorizontalAlignment.Center; _body.VerticalAlignment = VerticalAlignment.Center;

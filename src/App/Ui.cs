@@ -8,7 +8,7 @@ using FamilyGuard.Core;
 namespace FamilyGuard.App;
 
 /// <summary>אבני בניין קטנות, כולן צבועות לפי ערכת הנושא הנוכחית.</summary>
-static class Ui
+public static class Ui
 {
     public static T Res<T>(this T c, AvaloniaProperty p, string key) where T : StyledElement
     { c[!p] = new DynamicResourceExtension(key); return c; }
@@ -52,6 +52,22 @@ static class Ui
         ok.IsCheckedChanged += (_, _) => go.IsEnabled = ok.IsChecked == true;
         return Card(Title("קוד השחזור שלכם"), Text("אם תשכחו את סיסמת ההורים, רק הקוד הזה יחזיר לכם גישה. הוא מוצג פעם אחת."),
             new SelectableTextBlock { Text = code, FlowDirection = FlowDirection.LeftToRight, FontWeight = FontWeight.Bold, TextAlignment = TextAlignment.Center }.Res(TextBlock.FontSizeProperty, "TitleSize"), ok, go);
+    }
+
+    /// <summary>להחלפה בבדיקות. בלי כפייה: Windows נותן לשמור עבודה פתוחה.</summary>
+    public static Action ShutDown = () => { if (OperatingSystem.IsWindows() && !Program.Demo) System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("shutdown", "/s /t 0") { CreateNoWindow = true }); };
+
+    /// <summary>יציאה מהמשתמש וכיבוי המחשב. הכיבוי דורש לחיצה שנייה, כדי שלא יקרה בטעות.</summary>
+    public static WrapPanel ExitButtons(Controller c)
+    {
+        Button off = null!; bool sure = false;
+        off = Button("כיבוי המחשב", () =>
+        {
+            if (sure) { ShutDown(); return; }
+            sure = true; off.Content = "לכבות? ללחוץ שוב";
+            Avalonia.Threading.DispatcherTimer.RunOnce(() => { sure = false; off.Content = "כיבוי המחשב"; }, TimeSpan.FromSeconds(5));
+        });
+        return Row(Button("יציאה", async () => { await c.Client.Send(new() { Cmd = "logout" }); await c.Poll(); }), off);
     }
 
     /// <summary>מעבר לשיעורי בית ובחזרה. מוצג רק אם ההורים בחרו לזה תוכנות, או כשהמצב דלוק.</summary>

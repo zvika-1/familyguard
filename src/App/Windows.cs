@@ -49,7 +49,7 @@ public class MainWindow : BaseWindow
             {
                 case "wizard": Wizard(); break;
                 case "nosetup": Set(Card(Title("עוד לא הוגדר"), Text("כדי להתחיל, היכנסו ל-Windows בחשבון שהוא מנהל המחשב ופתחו שם את Family Guard."))); break;
-                case "free": Set(Col(Card(Title($"שלום {st.DisplayName}"), Text("נכנסתם כהורים, בלי הגבלות. בסיום לחצו על יציאה, כדי שהילדים ייכנסו עם המשתמש שלהם.")), Row(Button("ניהול המשפחה", ShowLogin, Look.Primary), Button("יציאה", SignOut)))); break;
+                case "free": Set(Col(Card(Title($"שלום {st.DisplayName}"), Text("נכנסתם כהורים, בלי הגבלות. בסיום לחצו על יציאה, כדי שהילדים ייכנסו עם המשתמש שלהם.")), Button("ניהול המשפחה", ShowLogin, Look.Primary), ExitButtons(_c))); break;
                 case "child": Child(st); break;
             }
         }
@@ -85,7 +85,7 @@ public class MainWindow : BaseWindow
         var pending = Text("הבקשה נשלחה וממתינה להורים", "Accent"); var hw = new HomeworkSwitch(_c);
 
         Set(Col(Title($"{Themes.Current.Icon}שלום {first.DisplayName}"),
-            Card(big, sub, limited, bar, net, hw.View, Button("יציאה והחלפת משתמש", SignOut)),
+            Card(big, sub, limited, bar, net, hw.View, ExitButtons(_c)),
             Card([Text("בקשה מההורים", bold: true), pending, .. RequestForm(_c, 280, () => { })]),
             Muted("ההורים רואים כמה זמן השתמשת, אילו תוכנות הפעלת ומה נחסם."),
             Button("כניסת הורים", ShowLogin)));
@@ -101,8 +101,6 @@ public class MainWindow : BaseWindow
             limited.Text = st.Limited; limited.IsVisible = st.Limited is not null;
         };
     }
-
-    async Task SignOut() { await _c.Client.Send(new() { Cmd = "logout" }); await _c.Poll(); }
 
     // ---------- כניסת הורים ----------
     public void ShowLogin()
