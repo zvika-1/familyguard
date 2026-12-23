@@ -39,7 +39,7 @@ public static class SyncMap
     }
 
     static bool Valid(UserPolicy p) =>
-        !string.IsNullOrWhiteSpace(p.DisplayName) && p.Hours.All(h => h.Key is >= 0 and < 7 && h.Value.All(r => r.Start >= 0 && r.End <= 1440 && r.Start < r.End));
+        !string.IsNullOrWhiteSpace(p.DisplayName) && p.TimeUpList is not null && p.Apps is not null && p.HomeworkApps is not null && p.Hours.All(h => h.Key is >= 0 and < 7 && h.Value.All(r => r.Start >= 0 && r.End <= 1440 && r.Start < r.End));
 
     public static void Import(Family f, string path, string? json)
     {

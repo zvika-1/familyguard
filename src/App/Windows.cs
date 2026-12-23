@@ -81,25 +81,14 @@ public class MainWindow : BaseWindow
         var big = Text("", "Accent", "HugeSize", true); big.HorizontalAlignment = HorizontalAlignment.Center;
         var sub = Text("", "Muted"); sub.HorizontalAlignment = HorizontalAlignment.Center;
         var bar = new ProgressBar { Minimum = 0, Height = 10 }.Res(ForegroundProperty, "Accent");
-        var net = Muted("");
+        var net = Muted(""); var limited = Text("", "Danger", bold: true);
         var pending = Text("הבקשה נשלחה וממתינה להורים", "Accent");
-        var kind = new ComboBox { ItemsSource = new[] { "עוד זמן מחשב", "אינטרנט", "לפתוח תוכנה חסומה" }, SelectedIndex = 0, Width = 280 };
-        var app = Input("שם התוכנה, למשל game.exe", 280); app.IsVisible = false;
-        kind.SelectionChanged += (_, _) => app.IsVisible = kind.SelectedIndex == 2;
-        var why = Input("למה צריך? (לא חובה)", 280);
-        var err = Text("", "Danger");
         var theme = new ComboBox { ItemsSource = Themes.All.Select(t => t.Name).ToList(), SelectedIndex = Array.FindIndex(Themes.All, t => t.Id == first.Theme), Width = 280 };
         theme.SelectionChanged += async (_, _) => { var id = Themes.All[theme.SelectedIndex].Id; Themes.Apply(id); await _c.Client.Send(new() { Cmd = "theme", Value = id }); };
 
         Set(Col(Title($"{Themes.Current.Icon}שלום {first.DisplayName}"),
-            Card(big, sub, bar, net, Button("יציאה והחלפת משתמש", SignOut)),
-            Card(Text("בקשה מההורים", bold: true), kind, app, why, err, pending,
-                Button("שליחת בקשה", async () =>
-                {
-                    var r = await _c.Client.Send(new() { Cmd = "request", Kind = (GrantKind)(kind.SelectedIndex switch { 0 => 0, 1 => 2, _ => 1 }), Value = app.IsVisible ? app.Text : "", Text = why.Text });
-                    err.Text = r.Error; if (r.Ok) why.Text = "";
-                    await _c.Poll();
-                }, Look.Primary)),
+            Card(big, sub, limited, bar, net, Button("יציאה והחלפת משתמש", SignOut)),
+            Card([Text("בקשה מההורים", bold: true), pending, .. RequestForm(_c, 280, () => { })]),
             Card(Field("ערכת נושא", theme)),
             Muted("ההורים רואים כמה זמן השתמשת, אילו תוכנות הפעלת ומה נחסם."),
             Button("כניסת הורים", ShowLogin)));
@@ -112,6 +101,7 @@ public class MainWindow : BaseWindow
             bar.Maximum = Math.Max(1, st.UsedToday + (st.MinutesLeft ?? 0)); bar.Value = st.UsedToday;
             net.Text = $"היום השתמשת {Dur(st.UsedToday)}. " + (st.Internet ? "האינטרנט פתוח." : "האינטרנט חסום.");
             pending.IsVisible = st.RequestPending;
+            limited.Text = st.Limited; limited.IsVisible = st.Limited is not null;
         };
     }
 

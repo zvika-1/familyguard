@@ -89,10 +89,41 @@ Click(p, "דוחות"); Shot(p, "6-reports");
 Click(p, "המשפחה");
 var set = All<Button>(p).Where(b => b.Content is "הגדרות").Skip(1).First(); set.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
 Shot(p, "7-user");
-var hb = All<TextBox>(p).First(x => (x.Watermark ?? "").StartsWith("15:00"));
+var hb = All<TextBox>(p).First(x => (x.Watermark ?? "").StartsWith("09:00"));
 hb.Text = "18-15"; Click(p, "שמירה"); Expect(Has(p, "שעת הסיום"), "שעות שגויות נדחות");
-hb.Text = "15-18"; Click(p, "העתקת יום ראשון"); Click(p, "שמירה");
-Expect(c.ByName("דן").Hours[4][0] == new TimeRange(900, 1080), "שעות נשמרו"); p.Close();
+hb.Text = "9-19";
+void Choose(string option) { var x = All<ComboBox>(p).First(b => b.ItemsSource!.Cast<string>().Contains(option)); x.SelectedIndex = x.ItemsSource!.Cast<string>().ToList().IndexOf(option); Pump(); }
+Choose("גם יומי וגם שבועי"); Choose("ימי חול, שישי, שבת"); Choose("נשארים מחוברים, עם הגבלות"); Choose("רק התוכנות שברשימה (רשימה לבנה)");
+var el = All<TextBox>(p).First(x => x.Watermark == "winword.exe, calc.exe"); el.Text = ""; Shot(p, "7-user-groups");
+Click(p, "שמירה"); Expect(Has(p, "לפחות תוכנה אחת"), "רשימה ריקה נדחית"); el.Text = "WinWord, calc.exe"; Click(p, "שמירה");
+var sv = c.ByName("דן"); Expect(sv.TimeUp == TimeUp.Limit && sv.TimeUpList.SequenceEqual(["winword.exe", "calc.exe"]) && sv.WeeklyMinutes == 720 && sv.DailyMinutes.Count >= 6, "זמן וסיום נשמרו");
+Expect(c.ByName("דן").Hours[4][0] == new TimeRange(540, 1140), "שעות נשמרו");
+
+// עדכון: אין חדש, קובץ פגום, וקובץ תקין
+Click(p, "הגדרות"); var exe = new byte[] { 1, 2, 3 }; string ver = "0.0.1", sha = "00"; string? opened = null;
+Updater.Folder = Path.Combine(Path.GetTempPath(), "fg-" + Guid.NewGuid().ToString("N")); Updater.Open = f => opened = f;
+Updater.Http = new(new FakeNet(u => u.StartsWith(Updater.Info) ? System.Text.Encoding.UTF8.GetBytes($$"""{"version":"{{ver}}","exe":"{{Updater.Trusted}}v9.0.0/FamilyGuard-Setup.exe","sha256":"{{sha}}"}""") : exe));
+void Update(string wait) { Click(p, "הורדת עדכון"); for (int i = 0; i < 50 && !Has(p, wait); i++) Thread.Sleep(50); Expect(Has(p, wait), "עדכון: " + wait); }
+Update("זו הגרסה האחרונה"); ver = "9.0.0"; Update("לא תקין"); Expect(opened is null && Directory.GetFiles(Updater.Folder).Length == 0, "קובץ פגום לא נפתח");
+sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(exe)); Update("ירדה לתיקיית"); Expect(opened?.EndsWith("Setup-9.0.0.exe") == true, "ההתקנה נפתחת"); Shot(p, "5-update"); p.Close();
+
+// הריבוע הקטן
+var dir2 = Path.Combine(Path.GetTempPath(), "fg-" + Guid.NewGuid().ToString("N"));
+WidgetWindow Widget() { var x = new WidgetWindow(k, S(), dir2); x.Show(); Pump(); return x; }
+c.Family.State.Grants.Clear(); c.Family.State.Requests.Clear(); c.ByName("דן").Hours.Clear(); c.ByName("דן").TimeUp = TimeUp.Lock; _ = c.Send(new() { Cmd = "login", UserId = c.ByName("דן").Id, Password = "1234" });
+var wd = Widget(); Expect(wd.Topmost && Has(wd, "נשאר") && Has(wd, "היום השתמשת 0:55"), "ריבוע: זמן שנשאר ושעבר"); Shot(wd, "10-widget");
+Click(wd, "בקשה מההורים"); var kc = All<ComboBox>(wd).First(); kc.SelectedIndex = 1; Pump(); Click(wd, "שליחת בקשה"); Expect(Has(wd, "איזה אתר"), "ריבוע: אתר חובה");
+All<TextBox>(wd).First(x => x.Watermark == "www.example.com").Text = "wikipedia.org"; Shot(wd, "10-widget-request"); Click(wd, "שליחת בקשה");
+Expect(c.Family.State.Requests.Single() is { Kind: GrantKind.Internet, Value: "wikipedia.org", Minutes: 30 }, "ריבוע: בקשת אתר נשלחה");
+Click(wd, "נעוץ"); Expect(!wd.Topmost, "ריבוע: שחרור נעיצה"); Click(wd, "−"); Expect(!Has(wd, "היום השתמשת"), "ריבוע: הקטנה"); Shot(wd, "10-widget-small");
+wd.Close(); Expect(wd.IsVisible, "ריבוע: לא נסגר"); wd.Release(); wd = Widget(); Expect(wd.State is { Small: true, Pinned: false }, "ריבוע: זוכר את המצב"); wd.Release();
+var dn = c.ByName("דן"); dn.TimeUp = TimeUp.Limit; dn.TimeUpApps = TimeUpApps.Only; dn.TimeUpList = ["winword.exe"]; for (int d = 0; d < 7; d++) dn.DailyMinutes[d] = 10;
+Expect(S() is { NeedsLogin: false, Internet: false } && S().Limited!.Contains("winword"), "אחרי הזמן נשארים עם הגבלות"); dir2 += "b"; wd = Widget(); Shot(wd, "10-widget-timeup"); wd.Release();
 
 var to = new ToastWindow("נשארו 5 דקות. כדאי לשמור את העבודה"); to.Show(); Shot(to, "9-toast");
 Environment.Exit(Environment.ExitCode);
+
+class FakeNet(Func<string, byte[]> reply) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage r, CancellationToken ct) => Task.FromResult(new HttpResponseMessage { Content = new ByteArrayContent(reply(r.RequestUri!.ToString())) });
+}

@@ -143,4 +143,35 @@ public class CoreTests
         Assert.Throws<UserError>(() => f.SaveUser(new() { DisplayName = "דן" }, "1234", At(20, 1)));
         Assert.Throws<UserError>(() => f.SaveUser(Kid(k => k.Hours[0] = [new(100, 50)]), null, At(20, 1)));
     }
+
+    [Theory]
+    [InlineData("2026-09-11", 5)] [InlineData("2026-09-12", 6)] [InlineData("2026-09-13", 6)]   // ערב ראש השנה, א, ב תשפ"ז
+    [InlineData("2026-09-20", 5)] [InlineData("2026-09-21", 6)]                                 // ערב כיפור, כיפור
+    [InlineData("2026-09-27", 0)] [InlineData("2026-10-03", 6)]                                 // חול המועד הוא יום רגיל, שמחת תורה
+    [InlineData("2027-04-21", 5)] [InlineData("2027-04-22", 6)] [InlineData("2027-04-28", 6)]   // פסח בשנה מעוברת
+    [InlineData("2027-06-10", 5)] [InlineData("2027-06-11", 6)] [InlineData("2026-04-02", 6)]   // שבועות, פסח בשנה רגילה
+    [InlineData("2026-12-22", 2)]
+    public void Holidays_LikeShabbat(string date, int index)
+    {
+        var d = DateTime.Parse(date, System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Equal(index, HebrewDays.Index(Kid(), d));
+        Assert.Equal((int)d.DayOfWeek, HebrewDays.Index(Kid(k => k.HolidaysLikeShabbat = false), d));
+    }
+
+    [Fact] public void TimeUp_StaysSignedInWithLimits()
+    {
+        var u = Kid(k => { k.DailyMinutes[0] = 30; k.TimeUp = TimeUp.Limit; k.TimeUpApps = TimeUpApps.Only; k.TimeUpList = ["winword.exe"]; });
+        var f = New(u); f.AddUsage(u, 29, [], At(20, 10));
+        Assert.Null(f.AppBlockReason(u, "game.exe", At(20, 10))); Assert.True(f.Evaluate(u, At(20, 10)).Internet);
+        f.AddUsage(u, 1, [], At(20, 10));
+        var d = f.Evaluate(u, At(20, 10)); Assert.True(d is { Allowed: true, Limited: true, Internet: false, MinutesLeft: 0 });
+        Assert.NotNull(f.AppBlockReason(u, "game.exe", At(20, 10))); Assert.Null(f.AppBlockReason(u, "WinWord", At(20, 10)));
+        f.AddUsage(u, 20, ["winword.exe"], At(20, 10)); Assert.Equal(30, f.UsedToday(u, At(20, 10)));      // אחרי הסוף לא נספר
+        u.TimeUpApps = TimeUpApps.Except; Assert.Null(f.AppBlockReason(u, "game.exe", At(20, 10))); Assert.NotNull(f.AppBlockReason(u, "winword.exe", At(20, 10)));
+        f.Grant("dan", GrantKind.App, "winword.exe", 10, At(20, 10)); Assert.Null(f.AppBlockReason(u, "winword.exe", At(20, 10)));
+        f.Grant("dan", GrantKind.Internet, "", 10, At(20, 10)); Assert.True(f.Evaluate(u, At(20, 10)).Internet);
+        f.Grant("dan", GrantKind.Time, "", 15, At(20, 10)); Assert.True(f.Evaluate(u, At(20, 10)) is { Limited: false, MinutesLeft: 15 });
+        f.SetOverride(f.State.Locks, "dan", 10, "נעילה", At(20, 10)); Assert.False(f.Evaluate(u, At(20, 10)).Allowed);    // נעילה של ההורים מלאה תמיד
+        u.TimeUp = TimeUp.Lock; f.State.Locks.Clear(); Assert.False(f.Evaluate(u, At(20, 11)).Allowed);
+    }
 }

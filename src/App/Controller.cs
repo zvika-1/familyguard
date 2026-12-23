@@ -8,6 +8,7 @@ public class Controller
     public IClient Client { get; }
     public Controller(IClient client) { Client = client; _shield = new(this); }
     MainWindow? _main;
+    WidgetWindow? _widget;
     readonly LoginShield _shield;
 
     public void Start(bool show)
@@ -40,7 +41,17 @@ public class Controller
             if (!st.NeedsLogin) foreach (var n in st.Notices) new ToastWindow(n).Show();
             if (st.NeedsLogin) { _main?.Close(); _shield.Show(st); }     // סוגר גם מסך הורים שנשאר פתוח
             else _shield.Hide();
+            Widget(st);
         }
         finally { _busy = false; }
+    }
+
+    /// <summary>הריבוע מוצג רק כשילד או אורח מחוברים.</summary>
+    void Widget(Status st)
+    {
+        var want = !st.NeedsLogin && !st.NeedsSetup && st.Managed ? st.DisplayName : null;
+        if (_widget is not null && _widget.User != want) { _widget.Release(); _widget = null; }
+        if (want is null) return;
+        if (_widget is null) { _widget = new(this, st); _widget.Show(); } else _widget.OnStatus(st);
     }
 }

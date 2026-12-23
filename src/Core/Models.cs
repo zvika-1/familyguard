@@ -2,6 +2,10 @@ namespace FamilyGuard.Core;
 
 public enum Role { Child, Guest, Parent }
 public enum GrantKind { Time, App, Internet }
+/// <summary>כשנגמר הזמן: חוזרים למסך הכניסה, או נשארים מחוברים עם הגבלות.</summary>
+public enum TimeUp { Lock, Limit }
+/// <summary>אילו תוכנות נפתחות אחרי שנגמר הזמן: כולן, רק הרשימה (לבנה), או כולן חוץ מהרשימה (שחורה).</summary>
+public enum TimeUpApps { All, Only, Except }
 
 /// <summary>טווח שעות באותו יום, בדקות מחצות. End=1440 פירושו עד חצות.</summary>
 public record TimeRange(int Start, int End)
@@ -30,6 +34,13 @@ public class UserPolicy
     /// <summary>יום שאינו מופיע = בלי מכסה יומית.</summary>
     public Dictionary<int, int> DailyMinutes { get; set; } = new();
     public int? WeeklyMinutes { get; set; }
+    /// <summary>חג לפי ההגדרות של שבת, וערב חג לפי ההגדרות של שישי.</summary>
+    public bool HolidaysLikeShabbat { get; set; } = true;
+
+    public TimeUp TimeUp { get; set; } = TimeUp.Lock;
+    public bool TimeUpNoInternet { get; set; } = true;
+    public TimeUpApps TimeUpApps { get; set; } = TimeUpApps.All;
+    public List<string> TimeUpList { get; set; } = new();
 
     public bool InternetEnabled { get; set; } = true;
     public List<AppRule> Apps { get; set; } = new();
@@ -77,6 +88,8 @@ public class TimeRequest
     public GrantKind Kind { get; set; }
     public string Value { get; set; } = "";
     public string Reason { get; set; } = "";
+    /// <summary>כמה דקות הילד ביקש. 0 = לא ציין.</summary>
+    public int Minutes { get; set; }
     public DateTimeOffset At { get; set; }
 }
 

@@ -1,11 +1,11 @@
-# בודק, בונה את קובץ ההתקנה, ומנסה אותו על Windows אמיתי. תג v* מפרסם גרסה.
+# בודק, בונה את קובץ ההתקנה ומנסה אותו על Windows אמיתי.
+# גרסה חדשה ב-Directory.Build.props = מתפרסמת הורדה חדשה, וכפתורי העדכון מוצאים אותה.
 name: Build
 on:
   push:
     branches: ['**']
-    tags: ['v*']
 permissions:
-  contents: write
+  contents: read
 env:
   AVALONIA_TELEMETRY_OPTOUT: '1'
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
@@ -30,12 +30,63 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: Phone, path: "shots/*.png" }
+      - uses: actions/upload-artifact@v4
+        with: { name: Site, path: phone/dist }
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21, cache: gradle }
+      - name: Web files
+        working-directory: phone
+        run: npm ci && npm run build && npx cap sync android
+      - name: Build
+        working-directory: phone/android
+        env:
+          KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          V=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' ../../Directory.Build.props); IFS=. read A B C <<< "$V"
+          if [ -n "$KEY" ]; then echo "$KEY" | base64 -d > release.jks; else echo "::notice::אין מפתח חתימה, ולכן ה-APK רק נבדק ולא מתפרסם"; fi
+          chmod +x gradlew && ./gradlew assembleRelease --no-daemon -PversionCode=$((A * 10000 + B * 100 + C)) -PversionName=$V
+          if [ -n "$KEY" ]; then
+            cp app/build/outputs/apk/release/app-release.apk ../FamilyGuard.apk
+            $ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | tail -1)/apksigner verify --print-certs ../FamilyGuard.apk
+          fi
+      - uses: actions/upload-artifact@v4
+        with: { name: Android, path: phone/FamilyGuard.apk, if-no-files-found: ignore }
+  # גרסה שעוד לא פורסמה: יוצר עמוד הורדה עם קובץ ההתקנה ועם ה-APK
+  release:
+    if: github.ref == 'refs/heads/main'
+    needs: [phone, windows, apk]
+    runs-on: ubuntu-24.04
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: in }
+      - name: Publish and describe
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          V=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props); mkdir files
+          cp in/FamilyGuard/dist/FamilyGuard-Setup.exe files/; cp in/Android/FamilyGuard.apk files/ 2>/dev/null || true
+          gh release view "v$V" >/dev/null 2>&1 || gh release create "v$V" files/* --target "$GITHUB_SHA" --title "Family Guard $V" \
+            --notes "למחשב: FamilyGuard-Setup.exe. לאנדרואיד: FamilyGuard.apk. באייפון: https://zvika-1.github.io/familyguard/"
+          # מה שבאמת פורסם, ולא מה שנבנה עכשיו
+          mkdir out && gh release download "v$V" -D out
+          URL=https://github.com/$GITHUB_REPOSITORY/releases/download/v$V
+          jq -n --arg v "$V" --arg exe "$URL/FamilyGuard-Setup.exe" --arg sha "$(sha256sum out/FamilyGuard-Setup.exe | cut -d' ' -f1)" --arg apk "$([ -f out/FamilyGuard.apk ] && echo $URL/FamilyGuard.apk)" \
+            '{version: $v, exe: $exe, sha256: $sha} + (if $apk == "" then {} else {apk: $apk} end)' | tee in/Site/version.json
       - uses: actions/upload-pages-artifact@v3
-        with: { path: phone/dist }
+        with: { path: in/Site }
   # עולה לאוויר רק אחרי שמפעילים Pages בהגדרות המאגר
   pages:
     if: github.ref == 'refs/heads/main' && github.event.repository.has_pages
-    needs: phone
+    needs: release
     runs-on: ubuntu-24.04
     permissions: { pages: write, id-token: write }
     environment: { name: github-pages, url: "${{ steps.d.outputs.page_url }}" }
@@ -63,7 +114,8 @@ jobs:
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
-          & $iscc installer\setup.iss
+          $v = ([xml](Get-Content Directory.Build.props)).Project.PropertyGroup.Version
+          & $iscc "/DAppVersion=$v" installer\setup.iss
       - name: Try it on this machine
         shell: pwsh
         timeout-minutes: 10
@@ -76,7 +128,3 @@ jobs:
             dist/FamilyGuard-Setup.exe
             shots/*.png
             install.log
-      - name: Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with: { files: dist/FamilyGuard-Setup.exe, prerelease: true }

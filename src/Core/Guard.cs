@@ -14,6 +14,7 @@ public class Guard(Family family, IPlatform os, Action saveConfig, Action saveSt
         public int? LastLeft;
         public DateTimeOffset LastPoll, LastStart, UiMissingSince;
         public bool? NetBlocked, TaskBlocked;
+        public bool Limited;
         public readonly List<string> Notices = new();
         public readonly Dictionary<string, DateTimeOffset> AppNotice = new();
     }
@@ -139,21 +140,25 @@ public class Guard(Family family, IPlatform os, Action saveConfig, Action saveSt
     string? Reason(UserPolicy u, string name, Proc p, DateTimeOffset now)
     {
         // במצב שיעורי בית לא סוגרים רכיבי Windows, אלא אם ההורה חסם אותם במפורש
-        if (p.System && !u.Apps.Any(a => PolicyEngine.NormalizeExe(a.Exe) == PolicyEngine.NormalizeExe(name))) return null;
+        if (p.System && !Blacklist(u).Any(a => PolicyEngine.NormalizeExe(a) == PolicyEngine.NormalizeExe(name))) return null;
         return family.AppBlockReason(u, name, now);
     }
+
+    static IEnumerable<string> Blacklist(UserPolicy u) => u.Apps.Select(a => a.Exe).Concat(u.TimeUpApps == TimeUpApps.Except ? u.TimeUpList : []);
 
     /// <summary>שם הקובץ, וגם השם המקורי שבתוכו, כדי ששינוי שם לא יעקוף חסימה מפורשת.</summary>
     IEnumerable<string> Names(Proc p)
     {
         yield return p.Exe;
-        if (p.OriginalName is { Length: > 0 } o && family.Config.Users.SelectMany(u => u.Apps)
-                .Any(a => PolicyEngine.NormalizeExe(a.Exe) == PolicyEngine.NormalizeExe(o))) yield return o;
+        if (p.OriginalName is { Length: > 0 } o && family.Config.Users.SelectMany(Blacklist)
+                .Any(a => PolicyEngine.NormalizeExe(a) == PolicyEngine.NormalizeExe(o))) yield return o;
     }
 
     void Warn(Session s, Live live, Decision d, DateTimeOffset now)
     {
-        if (d.MinutesLeft is { } left)
+        if (d.Limited && !live.Limited) Notify(s, live, Family.TimeUpText(UserOf(live)!), now);
+        live.Limited = d.Limited;
+        if (!d.Limited && d.MinutesLeft is { } left)
         {
             // אזהרה אחת לכל סף, גם אם כמה ספים נחצו יחד
             var hit = family.Config.WarnMinutes.Where(w => left <= w && (live.LastLeft is null || live.LastLeft > w)).DefaultIfEmpty(0).Min();
@@ -198,7 +203,7 @@ public class Guard(Family family, IPlatform os, Action saveConfig, Action saveSt
                     me = family.ById(r.UserId);
                     family.CheckUser(me, r.Password, now);
                 }
-                family.AddRequest(me, r.Kind, r.Value ?? "", r.Text ?? "", now);
+                family.AddRequest(me, r.Kind, r.Value ?? "", r.Text ?? "", now, r.Minutes);
                 saveState(); return new();
             case "theme":
                 if (me is null) throw new UserError("צריך להיכנס קודם");
@@ -251,7 +256,7 @@ public class Guard(Family family, IPlatform os, Action saveConfig, Action saveSt
             family.CheckUser(u, r.Password, now);
             var d = family.Evaluate(u, now);
             if (!d.Allowed) return new() { Ok = false, Denied = true, Error = d.Reason };
-            (live.UserId, live.Message, live.LastLeft, live.Theme) = (u.Id, null, null, u.Theme);
+            (live.UserId, live.Message, live.LastLeft, live.Limited, live.Theme) = (u.Id, null, null, false, u.Theme);
             family.Audit(u.DisplayName, "כניסה", now);
         }
         // מיד, בלי לחכות לסיבוב הבא
@@ -285,6 +290,7 @@ public class Guard(Family family, IPlatform os, Action saveConfig, Action saveSt
         if (me is null) return st;
         var d = family.Evaluate(me, now);
         (st.Managed, st.Theme, st.MinutesLeft, st.Paused, st.Internet) = (me.Role != Role.Parent, me.Theme, d.MinutesLeft, d.Paused, d.Internet);
+        st.Limited = d.Limited ? Family.TimeUpText(me) : null;
         st.UsedToday = family.UsedToday(me, now);
         st.RequestPending = family.State.Requests.Any(q => q.UserId == me.Id);
         return st;

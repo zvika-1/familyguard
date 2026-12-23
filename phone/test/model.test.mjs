@@ -23,6 +23,12 @@ test('קריאה מהענן: זמנים מכל המחשבים, מה שפג לא 
   assert.deepEqual(S.computers.map((c) => c.online), [true, false]);
   assert.equal(M.read(null).users.length, 0);
 });
+test('חגים וגרסאות', () => {
+  const D = (s) => M.dayIndex({}, new Date(s + 'T23:30')), at = { '2026-09-11': 5, '2026-09-13': 6, '2026-09-20': 5, '2026-09-21': 6, '2026-09-27': 0, '2027-04-21': 5, '2027-04-22': 6, '2027-06-11': 6, '2026-04-02': 6, '2026-12-22': 2 };
+  for (const [d, i] of Object.entries(at)) assert.equal(D(d), i, d);
+  assert.equal(M.dayIndex({ HolidaysLikeShabbat: false }, new Date('2027-04-22T12:00')), 4);
+  assert.ok(M.newer('0.10.0', '0.9.9')); assert.ok(!M.newer('0.4.0', '0.4.0')); assert.ok(!M.newer('0.4.0', '1.0.0'));
+});
 test('דוח', () => {
   const r = M.report({ d1: { a: { p: '{"Minutes":10,"Apps":{"x.exe":3}}', q: '{"Minutes":5,"Apps":{"x.exe":4,"y.exe":9}}' } } }, 'a', ['d1', 'd2']);
   assert.equal(r.total, 15); assert.deepEqual(r.apps, [['y.exe', 9], ['x.exe', 7]]);

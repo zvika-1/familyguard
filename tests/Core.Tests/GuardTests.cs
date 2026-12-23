@@ -176,4 +176,18 @@ public class GuardTests
         Assert.Equal("15:00-18:00, 19:30-24:00", HoursText.Format(HoursText.Parse("15-18:00,19:30-24")));
         foreach (var bad in new[] { "abc", "18-15", "25-26", "10:75-11" }) Assert.Throws<UserError>(() => HoursText.Parse(bad));
     }
+
+    [Fact] public void TimeUpLimit_KeepsChildSignedInAndExplains()
+    {
+        dan.DailyMinutes[0] = 1; dan.TimeUp = TimeUp.Limit; dan.TimeUpApps = TimeUpApps.Except; dan.TimeUpList = ["game.exe", "notepad.exe"];
+        os.P = [new(1, "game.exe", null, false), new(2, "other.exe", "Game.exe", false), new(3, "notepad.exe", null, true), new(4, "word.exe", null, false)];
+        Login("dan", "1111"); var n = new List<string>(); Run(50, notices: n); Assert.Empty(os.Killed); Assert.False(os.Net["Family"]);
+        Run(60, notices: n);
+        Assert.False(Poll().NeedsLogin); Assert.Contains("game", Poll().Limited); Assert.True(os.Net["Family"]);
+        Assert.Equal([1, 2, 3], os.Killed.Distinct().Order());        // גם בשם אחר, וגם תוכנה של Windows שנרשמה במפורש
+        Assert.Single(n, x => x.StartsWith("הזמן נגמר")); Assert.DoesNotContain(n, x => x.Contains("0 דקות"));
+        Send(new() { Cmd = "logout" }); Assert.True(Login("dan", "1111").Ok);
+        Send(new() { Cmd = "request", Minutes = 30 }); Assert.Equal(30, f.State.Requests[0].Minutes);
+        Send(new() { Cmd = "grant", UserId = "dan", Minutes = 15, Password = "secret1" }); Run(10); Assert.Null(Poll().Limited); Assert.False(os.Net["Family"]);
+    }
 }

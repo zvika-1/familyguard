@@ -198,17 +198,25 @@ public class BadDataTests : CloudBase
 
 public class PhoneFormatTests
 {
+    [Fact] public void SameHolidaysOnPhoneAndComputer() =>
+        Assert.Equal(string.Concat(Enumerable.Range(0, 3653).Select(i => HebrewDays.Index(new(), new DateTime(2026, 1, 1).AddDays(i)))), Node("test/sample.mjs days").Trim());
+
+    static string Node(string args)
+    {
+        var dir = AppContext.BaseDirectory; while (!Directory.Exists(Path.Combine(dir, "phone"))) dir = Path.GetDirectoryName(dir)!;
+        using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("node", args) { WorkingDirectory = Path.Combine(dir, "phone"), RedirectStandardOutput = true })!;
+        return p.StandardOutput.ReadToEnd();
+    }
+
     /// <summary>מה שהטלפון כותב באמת (phone/src/model.js) נקרא כאן, וסיסמה שנקבעה בטלפון עובדת במחשב.</summary>
     [Fact] public void PhoneWritesWhatComputersRead()
     {
-        var dir = AppContext.BaseDirectory; while (!Directory.Exists(Path.Combine(dir, "phone"))) dir = Path.GetDirectoryName(dir)!;
-        using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("node", "test/sample.mjs") { WorkingDirectory = Path.Combine(dir, "phone"), RedirectStandardOutput = true })!;
-        var all = JsonNode.Parse(p.StandardOutput.ReadToEnd())!.AsObject();
+        var all = JsonNode.Parse(Node("test/sample.mjs"))!.AsObject();
         Assert.Equal(5, all.Count);
         foreach (var (path, v) in all) Assert.NotNull(SyncMap.Normalize(path, (string)v!));
         var u = Json.From<SyncMap.UserNode>((string)all["users/dan"]!);
         Assert.True(Passwords.Verify("סוד1234", u.Hash)); Assert.False(Passwords.Verify("אחר", u.Hash));
-        Assert.Empty(u.Policy.Hours[6]); Assert.Equal(new TimeRange(900, 1440), u.Policy.Hours[0][0]); Assert.Equal(45, u.Policy.DailyMinutes[0]); Assert.Null(u.Policy.Apps[0].DailyMinutes);
+        Assert.Empty(u.Policy.Hours[6]); Assert.Equal(new TimeRange(900, 1440), u.Policy.Hours[0][0]); Assert.Equal(45, u.Policy.DailyMinutes[0]); Assert.Null(u.Policy.Apps[0].DailyMinutes); Assert.True(u.Policy is { TimeUp: TimeUp.Limit, TimeUpApps: TimeUpApps.Only, HolidaysLikeShabbat: true }); Assert.Equal(["word.exe"], u.Policy.TimeUpList);
         Assert.Equal(GrantKind.App, Json.From<Grant>((string)all["grants/g1"]!).Kind);
     }
 }

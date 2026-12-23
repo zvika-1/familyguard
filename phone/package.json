@@ -1,6 +1,19 @@
 {
-  "name": "family-guard-phone", "private": true, "type": "module",
-  "scripts": { "build": "node build.mjs", "test": "node --test test/" },
-  "dependencies": { "firebase": "13.5.1" },
-  "devDependencies": { "esbuild": "0.28.2" }
+  "name": "family-guard-phone",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test test/"
+  },
+  "dependencies": {
+    "@capacitor/android": "^8.7.2",
+    "@capacitor/core": "^8.7.2",
+    "@capgo/capacitor-social-login": "^8.7.13",
+    "firebase": "13.5.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.7.2",
+    "esbuild": "0.28.2"
+  }
 }

@@ -11,6 +11,17 @@ export const cleanCode = (s) => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
 export const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 export const daysBack = (n, from = new Date()) => Array.from({ length: n }, (_, i) => dayKey(new Date(from.getFullYear(), from.getMonth(), from.getDate() - i)));
 export const dur = (m) => { m = Math.round(m); return m < 60 ? `${m} דק׳` : m % 60 ? `${Math.floor(m / 60)} שע׳ ו-${m % 60} דק׳` : `${m / 60} שע׳`; };
+// חגים לפי הלוח העברי, אותו חישוב כמו ב-src/Core/HebrewDays.cs: חג כמו שבת, ערב חג כמו שישי
+const heb = new Intl.DateTimeFormat('en-u-ca-hebrew', { day: 'numeric', month: 'long' });
+const HOLIDAYS = { Tishri: [1, 2, 10, 15, 22], Nisan: [15, 21], Sivan: [6] };
+const isHoliday = (d) => { const p = Object.fromEntries(heb.formatToParts(d).map((x) => [x.type, x.value])); return !!HOLIDAYS[p.month]?.includes(+p.day); };
+export function dayIndex(p, d = new Date()) {
+  const day = d.getDay(), noon = (n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n, 12);
+  if (p.HolidaysLikeShabbat === false || day === 6) return day;
+  return isHoliday(noon(0)) ? 6 : isHoliday(noon(1)) ? 5 : day;
+}
+export const newer = (a, b) => { const [x, y] = [a, b].map((v) => v.split('.').map(Number)); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
+
 export const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };
 export const exe = (s) => { s = s.trim().toLowerCase(); return !s || s.endsWith('.exe') ? s : s + '.exe'; };
 
@@ -59,7 +70,8 @@ export function read(fam, now = Date.now()) {
   };
 }
 
-export const emptyPolicy = () => ({ Id: newId(), DisplayName: '', Role: 'Child', Enabled: true, Theme: 'clean', Hours: {}, DailyMinutes: {}, WeeklyMinutes: null, InternetEnabled: true, Apps: [], HomeworkMode: false, HomeworkApps: [] });
+export const emptyPolicy = () => ({ Id: newId(), DisplayName: '', Role: 'Child', Enabled: true, Theme: 'clean', Hours: {}, DailyMinutes: {}, WeeklyMinutes: null, InternetEnabled: true, Apps: [], HomeworkMode: false, HomeworkApps: [], HolidaysLikeShabbat: true, TimeUp: 'Lock', TimeUpNoInternet: true, TimeUpApps: 'All', TimeUpList: [] });
+export const exes = (s) => [...new Set(s.split(',').map(exe).filter(Boolean))];
 export const grant = (UserId, minutes, Kind = 'Time', Value = '') => ({ Id: newId(), UserId, Kind, Value, Until: new Date(Date.now() + minutes * 60000).toISOString() });
 export const override = (UserId, minutes) => ({ UserId, Until: new Date(Date.now() + minutes * 60000).toISOString() });
 

@@ -39,6 +39,8 @@ public class Status
     public int? MinutesLeft { get; set; }
     public double UsedToday { get; set; }
     public bool Paused { get; set; }
+    /// <summary>הזמן נגמר והילד נשאר מחובר. מה מותר עכשיו, במילים. null = לא במצב הזה.</summary>
+    public string? Limited { get; set; }
     public bool Internet { get; set; } = true;
     /// <summary>אף אחד לא נכנס: מציגים את מסך הכניסה מעל הכול.</summary>
     public bool NeedsLogin { get; set; }

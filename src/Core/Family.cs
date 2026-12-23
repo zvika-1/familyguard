@@ -78,11 +78,11 @@ public class Family(FamilyConfig config, FamilyState state)
 
     public double UsedToday(UserPolicy u, DateTimeOffset now) => PolicyEngine.Usage(State, u.Id, DayOf(now)).Minutes;
 
-    /// <summary>זמן בהשהיה לא נספר במכסה, אבל שימוש בתוכנות כן נרשם בדוח.</summary>
+    /// <summary>זמן בהשהיה, או אחרי שנגמר הזמן, לא נספר במכסה, אבל שימוש בתוכנות כן נרשם בדוח.</summary>
     public void AddUsage(UserPolicy u, double minutes, IEnumerable<string> apps, DateTimeOffset now)
     {
         var d = Today(u, now);
-        if (!Evaluate(u, now).Paused) d.Minutes += minutes;
+        if (Evaluate(u, now) is { Paused: false, Limited: false }) d.Minutes += minutes;
         foreach (var a in apps.Select(PolicyEngine.NormalizeExe).Distinct())
             d.Apps[a] = d.Apps.GetValueOrDefault(a) + minutes;
     }
@@ -97,12 +97,12 @@ public class Family(FamilyConfig config, FamilyState state)
         Audit(u.DisplayName, $"אושר: {KindName(kind)} {value} ל-{minutes} דקות", now);
     }
 
-    public void AddRequest(UserPolicy u, GrantKind kind, string value, string reason, DateTimeOffset now)
+    public void AddRequest(UserPolicy u, GrantKind kind, string value, string reason, DateTimeOffset now, int minutes = 0)
     {
         State.Requests.RemoveAll(r => r.UserId == u.Id && r.Kind == kind);   // בקשה אחת פתוחה מכל סוג
         State.Requests.Add(new()
         {
-            UserId = u.Id, UserName = u.DisplayName, Kind = kind, At = now,
+            UserId = u.Id, UserName = u.DisplayName, Kind = kind, At = now, Minutes = minutes is > 0 and <= 1440 ? minutes : 0,
             Value = Cut(value, 100), Reason = Cut(reason, 300)
         });
     }
@@ -200,6 +200,13 @@ public class Family(FamilyConfig config, FamilyState state)
 
     public static string KindName(GrantKind k) => k switch
     { GrantKind.Time => "תוספת זמן", GrantKind.App => "תוכנה", _ => "אינטרנט" };
+    /// <summary>מה הילד רואה כשנגמר הזמן והוא נשאר מחובר.</summary>
+    public static string TimeUpText(UserPolicy u)
+    {
+        var apps = string.Join(", ", u.TimeUpList.Select(a => Path.GetFileNameWithoutExtension(a)));
+        return "הזמן נגמר." + (u.TimeUpNoInternet ? " האינטרנט מנותק." : "") + u.TimeUpApps switch
+        { TimeUpApps.Only => apps == "" ? " אי אפשר לפתוח תוכנות." : $" אפשר להשתמש רק ב: {apps}.", TimeUpApps.Except when apps != "" => $" התוכנות האלה סגורות: {apps}.", _ => "" };
+    }
     static string Cut(string s, int n) => s.Length <= n ? s : s[..n];
 }
 

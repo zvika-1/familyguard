@@ -57,8 +57,9 @@ public class ParentPanel : DockPanel
         foreach (var q in _v.State.Requests)
         {
             Button Yes(int m) => Button($"{m} דקות", () => Do(new() { Cmd = "grant", UserId = q.UserId, Kind = q.Kind, Value = q.Value, Minutes = m }, "אושר"), Look.Primary);
-            var card = Card(Text($"{q.UserName} מבקש/ת: {Core.Family.KindName(q.Kind)} {q.Value}", bold: true),
+            var card = Card(Text($"{q.UserName} מבקש/ת: {Core.Family.KindName(q.Kind)} {q.Value}{(q.Minutes > 0 ? $", {q.Minutes} דקות" : "")}", bold: true),
                 Text(q.Reason == "" ? "בלי הסבר" : q.Reason, "Muted"), Row(Yes(15), Yes(30), Yes(60), Button("דחייה", () => Do(new() { Cmd = "deny", Value = q.Id }, "נדחה"), Look.Danger)));
+            if (q.Kind == GrantKind.Internet && q.Value != "") ((StackPanel)card.Child!).Children.Insert(2, Muted("סינון לפי אתר עוד לא קיים, ולכן אישור פותח את כל האינטרנט לזמן הזה."));
             card.Res(Border.BorderBrushProperty, "Accent"); card.BorderThickness = new(2);
             col.Children.Add(card);
         }
@@ -68,10 +69,10 @@ public class ParentPanel : DockPanel
         foreach (var u in _v.Users)
         {
             var used = PolicyEngine.Usage(_v.State, u.Id, PolicyEngine.DayKey(DateTime.Now)).Minutes;
-            var limit = u.DailyMinutes.TryGetValue((int)DateTime.Now.DayOfWeek, out var m) ? $" מתוך {Dur(m)}" : "";
+            var limit = u.DailyMinutes.TryGetValue(HebrewDays.Index(u, DateTime.Now), out var m) ? $" מתוך {Dur(m)}" : "";
             var role = u.Role switch { Role.Guest => " (אורח)", Role.Parent => " (הורה)", _ => "" };
             var card = Card(Text(u.DisplayName + role, bold: true),
-                Muted($"היום: {Dur(used)}{limit}" + (u.InternetEnabled ? "" : " · בלי אינטרנט") + (u.HomeworkMode ? " · מצב שיעורי בית" : "") + (u.Enabled ? "" : " · ההגבלות כבויות")));
+                Muted($"היום: {Dur(used)}{limit}" + (u.WeeklyMinutes is { } wk ? $" · השבוע: {Dur(PolicyEngine.WeekMinutes(_v.State, u.Id, DateTime.Now))} מתוך {Dur(wk)}" : "") + (u.InternetEnabled ? "" : " · בלי אינטרנט") + (u.HomeworkMode ? " · מצב שיעורי בית" : "") + (u.Enabled ? "" : " · ההגבלות כבויות")));
             var inner = (StackPanel)card.Child!;
             if (u.Role != Role.Guest && !_v.WithPassword.Contains(u.Id)) inner.Children.Add(Text("עוד לא נקבעה סיסמה. קבעו אותה בהגדרות.", "Danger", "SmallSize"));
             if (u.Role != Role.Parent)
@@ -107,7 +108,13 @@ public class ParentPanel : DockPanel
         var guest = Check("אורח, בלי סיסמה", false);
         guest.IsCheckedChanged += (_, _) => pw.IsEnabled = guest.IsChecked != true;
         return Card(Text("הוספת משתמש", bold: true), Row(Field("שם", name), Field("סיסמה", pw)), guest,
-            Button("הוספה", async () => { await Do(new() { Cmd = "saveuser", NewPassword = guest.IsChecked == true ? null : pw.Text, User = new() { DisplayName = name.Text ?? "", Role = guest.IsChecked == true ? Role.Guest : Role.Child } }, "נוסף, ומופיע במסך הכניסה"); }, Look.Primary));
+            Button("הוספה", async () =>
+            {
+                var u = new UserPolicy { DisplayName = name.Text ?? "", Role = guest.IsChecked == true ? Role.Guest : Role.Child };
+                if (!await Do(new() { Cmd = "saveuser", NewPassword = guest.IsChecked == true ? null : pw.Text, User = u })) return;
+                Show(0, _v.Users.First(x => x.Id == u.Id));     // ישר לבחירת הזמנים
+                _msg.Text = "נוסף, ומופיע במסך הכניסה. עכשיו אפשר לקבוע זמנים";
+            }, Look.Primary));
     }
 
     // ---------- הגדרות משתמש ----------
@@ -118,21 +125,48 @@ public class ParentPanel : DockPanel
         var enabled = Check("ההגבלות פעילות", u.Enabled); var net = Check("אינטרנט מותר", u.InternetEnabled);
         var theme = new ComboBox { ItemsSource = Themes.All.Select(t => t.Name).ToList(), SelectedIndex = Math.Max(0, Array.FindIndex(Themes.All, t => t.Id == u.Theme)) };
 
+        // זמן שימוש: יומי, שבועי או שניהם
+        var quota = new ComboBox { ItemsSource = new[] { "בלי הגבלת זמן", "זמן יומי", "זמן שבועי", "גם יומי וגם שבועי" }, SelectedIndex = (u.DailyMinutes.Count > 0 ? 1 : 0) + (u.WeeklyMinutes is null ? 0 : 2) };
+        var weekly = Input("למשל 600", 180, text: u.WeeklyMinutes?.ToString() ?? ""); var weekBox = Field("דקות בשבוע (מיום ראשון עד שבת)", weekly);
+        // ימים: שלוש קבוצות, או כל יום בנפרד. בקבוצות, השורה של יום ראשון היא כל ימי החול
+        string Of(int d) => (u.Hours.TryGetValue(d, out var x) ? "h" + HoursText.Format(x) : "") + "|" + (u.DailyMinutes.TryGetValue(d, out var y) ? y : "");
+        var by = new ComboBox { ItemsSource = new[] { "ימי חול, שישי, שבת", "כל יום בנפרד" }, SelectedIndex = Enumerable.Range(1, 4).All(d => Of(d) == Of(0)) ? 0 : 1 };
+        var holy = Check("ערב חג כמו שישי, וחג כמו שבת", u.HolidaysLikeShabbat);
         var grid = new Grid { ColumnDefinitions = new("Auto,Auto,Auto,Auto"), RowDefinitions = new(string.Join(",", Enumerable.Repeat("Auto", 8))) };
-        void Put(Control c, int row, int col) { c.Margin = new(0, 3, 12, 3); Grid.SetRow(c, row); Grid.SetColumn(c, col); grid.Children.Add(c); }
-        Put(Muted("יום"), 0, 0); Put(Muted("מותר"), 0, 1); Put(Muted("שעות (ריק = כל היום)"), 0, 2); Put(Muted("דקות ביום (ריק = בלי הגבלה)"), 0, 3);
-        var allow = new CheckBox[7]; var hours = new TextBox[7]; var daily = new TextBox[7];
+        var cells = new List<(Control C, int Row, int Col)>();
+        void Put(Control c, int row, int col) { c.Margin = new(0, 3, 12, 3); Grid.SetRow(c, row); Grid.SetColumn(c, col); grid.Children.Add(c); cells.Add((c, row, col)); }
+        Put(Muted("יום"), 0, 0); Put(Muted("מותר"), 0, 1); Put(Muted("שעות פעילות (ריק = כל היום)"), 0, 2); Put(Muted("דקות ביום"), 0, 3);
+        var allow = new CheckBox[7]; var hours = new TextBox[7]; var daily = new TextBox[7]; var names = new TextBlock[7];
         for (int d = 0; d < 7; d++)
         {
             var has = u.Hours.TryGetValue(d, out var r);
-            var (a, h, m) = (allow[d] = new() { IsChecked = !has || r!.Count > 0 }, hours[d] = Input("15:00-18:00, 19:00-20:30", 260, text: has ? HoursText.Format(r!) : ""), daily[d] = Input("", 110, text: u.DailyMinutes.TryGetValue(d, out var dm) ? dm.ToString() : ""));
+            var (a, h, m) = (allow[d] = new() { IsChecked = !has || r!.Count > 0 }, hours[d] = Input("09:00-19:00", 230, text: has ? HoursText.Format(r!) : ""), daily[d] = Input("בלי הגבלה", 110, text: u.DailyMinutes.TryGetValue(d, out var dm) ? dm.ToString() : ""));
             h.FlowDirection = FlowDirection.LeftToRight;
             h.IsEnabled = m.IsEnabled = a.IsChecked == true;
             a.IsCheckedChanged += (_, _) => h.IsEnabled = m.IsEnabled = a.IsChecked == true;
-            Put(Text(Days[d]), d + 1, 0); Put(a, d + 1, 1); Put(h, d + 1, 2); Put(m, d + 1, 3);
+            Put(names[d] = Text(""), d + 1, 0); Put(a, d + 1, 1); Put(h, d + 1, 2); Put(m, d + 1, 3);
         }
-        var weekly = Input("ריק = בלי הגבלה", 180, text: u.WeeklyMinutes?.ToString() ?? "");
-        var copy = Button("העתקת יום ראשון לימים שני עד חמישי", () => { for (int d = 1; d < 5; d++) { allow[d].IsChecked = allow[0].IsChecked; hours[d].Text = hours[0].Text; daily[d].Text = daily[0].Text; } });
+        bool Groups() => by.SelectedIndex == 0; bool Daily() => quota.SelectedIndex is 1 or 3; bool Weekly() => quota.SelectedIndex is 2 or 3;
+        void CopyWeek() { for (int d = 1; d < 5; d++) { allow[d].IsChecked = allow[0].IsChecked; hours[d].Text = hours[0].Text; daily[d].Text = daily[0].Text; } }
+        void Layout()
+        {
+            foreach (var (c, row, col) in cells) c.IsVisible = !(Groups() && row is >= 2 and <= 5) && (col != 3 || Daily());
+            bool hd = holy.IsChecked == true;
+            for (int d = 0; d < 7; d++) names[d].Text = d == 0 && Groups() ? "ימי חול (ראשון עד חמישי)" : d == 5 && hd ? "שישי וערב חג" : d == 6 && hd ? "שבת וחג" : Days[d];
+            weekBox.IsVisible = Weekly();
+        }
+        by.SelectionChanged += (_, _) => { if (!Groups()) CopyWeek(); Layout(); };
+        quota.SelectionChanged += (_, _) => Layout(); holy.IsCheckedChanged += (_, _) => Layout(); Layout();
+
+        // כשנגמר הזמן
+        var end = new ComboBox { ItemsSource = new[] { "המחשב ננעל, וחוזרים למסך הכניסה", "נשארים מחוברים, עם הגבלות" }, SelectedIndex = (int)u.TimeUp };
+        var endNet = Check("האינטרנט מתנתק", u.TimeUpNoInternet);
+        var endApps = new ComboBox { ItemsSource = new[] { "כל התוכנות נפתחות", "רק התוכנות שברשימה (רשימה לבנה)", "הכול חוץ מהתוכנות שברשימה (רשימה שחורה)" }, SelectedIndex = (int)u.TimeUpApps };
+        var endList = Input("winword.exe, calc.exe", 420, text: string.Join(", ", u.TimeUpList)); endList.FlowDirection = FlowDirection.LeftToRight;
+        var endBox = Col(endNet, Field("תוכנות אחרי שנגמר הזמן", endApps), endList);
+        void EndLayout() { endBox.IsVisible = end.SelectedIndex == 1; endList.IsVisible = endApps.SelectedIndex > 0; }
+        end.SelectionChanged += (_, _) => EndLayout(); endApps.SelectionChanged += (_, _) => EndLayout(); EndLayout();
+        static List<string> Exes(TextBox t) => (t.Text ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Select(PolicyEngine.NormalizeExe).Distinct().ToList();
 
         var apps = Col(); var rows = new List<(TextBox Exe, TextBox Min, Control Row)>();
         void AddApp(string exe, string min)
@@ -157,17 +191,22 @@ public class ParentPanel : DockPanel
             try
             {
                 u.DisplayName = name.Text ?? ""; u.Role = (Role)role.SelectedIndex; u.Enabled = enabled.IsChecked == true; u.InternetEnabled = net.IsChecked == true;
-                u.Theme = Themes.All[theme.SelectedIndex].Id; u.WeeklyMinutes = Num(weekly, "זמן שבועי");
+                u.Theme = Themes.All[theme.SelectedIndex].Id; u.HolidaysLikeShabbat = holy.IsChecked == true;
+                u.WeeklyMinutes = Weekly() ? Num(weekly, "זמן שבועי") ?? throw new UserError("צריך לכתוב כמה דקות בשבוע") : null;
+                if (Groups()) CopyWeek();
                 u.Hours.Clear(); u.DailyMinutes.Clear();
                 for (int d = 0; d < 7; d++)
                 {
                     if (allow[d].IsChecked != true) { u.Hours[d] = []; continue; }
                     if (HoursText.Parse(hours[d].Text ?? "") is { Count: > 0 } r) u.Hours[d] = r;
-                    if (Num(daily[d], "יום " + Days[d]) is { } n) u.DailyMinutes[d] = n;
+                    if (Daily() && Num(daily[d], "יום " + Days[d]) is { } n) u.DailyMinutes[d] = n;
                 }
+                if (Daily() && u.DailyMinutes.Count == 0) throw new UserError("צריך לכתוב כמה דקות ביום");
+                (u.TimeUp, u.TimeUpNoInternet, u.TimeUpApps, u.TimeUpList) = ((TimeUp)end.SelectedIndex, endNet.IsChecked == true, (TimeUpApps)endApps.SelectedIndex, Exes(endList));
+                if (u.TimeUp == TimeUp.Limit && u.TimeUpApps != TimeUpApps.All && u.TimeUpList.Count == 0) throw new UserError("כשנגמר הזמן: צריך לכתוב לפחות תוכנה אחת ברשימה");
                 u.Apps = rows.Where(x => !string.IsNullOrWhiteSpace(x.Exe.Text)).Select(x => new AppRule { Exe = PolicyEngine.NormalizeExe(x.Exe.Text!), DailyMinutes = Num(x.Min, x.Exe.Text!) }).ToList();
                 u.HomeworkMode = hw.IsChecked == true;
-                u.HomeworkApps = (hwApps.Text ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Select(PolicyEngine.NormalizeExe).ToList();
+                u.HomeworkApps = Exes(hwApps);
             }
             catch (UserError e) { _msg.Res(TextBlock.ForegroundProperty, "Danger"); _msg.Text = e.Message; return; }
             var keep = _edit; _edit = null;
@@ -182,11 +221,13 @@ public class ParentPanel : DockPanel
 
         var res = Col(Row(Button("שמירה", Save, Look.Primary), Button("ביטול", () => Show(0))),
             Card(Text("פרטים", bold: true), Row(Field("שם לתצוגה", name), Field("סוג", role), Field("ערכת נושא", theme)), Field(_v.WithPassword.Contains(u.Id) ? "סיסמה חדשה (ריק = בלי שינוי)" : "סיסמה", pw), Row(enabled, net)),
-            Card(Text("זמנים", bold: true), grid, copy, Field("דקות בשבוע, בסך הכול", weekly)),
+            Card(Text("זמן שימוש", bold: true), quota, weekBox),
+            Card(Text("שעות וימים", bold: true), by, grid, holy, Muted("מותר לכתוב כמה טווחים עם פסיק. החגים מחושבים לפי הלוח העברי, והיום מתחלף בחצות.")),
+            Card(Text("מה קורה כשנגמר הזמן", bold: true), Muted("גם מחוץ לשעות הפעילות. \"נעילה עכשיו\" של ההורים נועלת תמיד לגמרי."), end, endBox),
             Card(Text("תוכנות", bold: true), Muted("בלי מספר דקות התוכנה חסומה לגמרי."), apps, Button("הוספת תוכנה", () => AddApp("", ""))),
             Card(hw, hwApps),
             del);
-        if (seen.Count > 0) ((StackPanel)((Border)res.Children[3]).Child!).Children.AddRange([Muted("תוכנות שהופעלו לאחרונה (לחיצה מוסיפה):"), Row(seen.Select(s => (Control)Button(s, () => AddApp(s, ""))).ToArray())]);
+        if (seen.Count > 0) ((StackPanel)((Border)res.Children[5]).Child!).Children.AddRange([Muted("תוכנות שהופעלו לאחרונה (לחיצה מוסיפה):"), Row(seen.Select(s => (Control)Button(s, () => AddApp(s, ""))).ToArray())]);
         return res;
     }
 
@@ -225,7 +266,7 @@ public class ParentPanel : DockPanel
                     await Do(new() { Cmd = "warn", Warn = parts.Select(int.Parse).ToList() }, "נשמר");
                 }, Look.Primary)),
             Card(Text("אחרי מצב שינה, מסך כבוי או נעילה", bold: true), Muted("כשהמסך כבוי הזמן לא נספר."), away),
-            Cloud(), Windows(),
+            Update(), Cloud(), Windows(),
             Card(Text("החלפת סיסמת ההורים", bold: true), Row(p1, p2),
                 Button("החלפה", async () =>
                 {
@@ -233,6 +274,25 @@ public class ParentPanel : DockPanel
                     var n = p1.Text ?? "";
                     if (await Do(new() { Cmd = "parentpassword", NewPassword = n }, "הסיסמה הוחלפה")) _pw = n;
                 }, Look.Primary)));
+    }
+
+    Control Update()
+    {
+        var note = Muted("");
+        return Card(Text("עדכון התוכנה", bold: true), Text($"הגרסה במחשב הזה: {Updater.Current}"), note,
+            Button("הורדת עדכון", async () =>
+            {
+                try
+                {
+                    note.Text = "בודק...";
+                    if (await Updater.Check() is not { } r) { note.Text = "זו הגרסה האחרונה."; return; }
+                    await Updater.Install(r, p => note.Text = $"מוריד גרסה {r.Version}: {p}%");
+                    note.Text = $"גרסה {r.Version} ירדה לתיקיית ההורדות, וההתקנה נפתחת. ההגדרות נשמרות.";
+                }
+                catch (InvalidDataException e) { note.Text = e.Message; }
+                catch (Exception e) when (e is HttpRequestException or OperationCanceledException or IOException or UnauthorizedAccessException or System.Text.Json.JsonException or System.ComponentModel.Win32Exception)
+                { note.Text = "ההורדה לא הצליחה. בדקו את האינטרנט ונסו שוב."; }
+            }, Look.Primary));
     }
 
     Control Cloud()

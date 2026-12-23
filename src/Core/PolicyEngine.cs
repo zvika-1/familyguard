@@ -1,6 +1,7 @@
 namespace FamilyGuard.Core;
 
-public record Decision(bool Allowed, string Reason, int? MinutesLeft, bool Internet, bool Paused);
+/// <param name="Limited">הזמן נגמר, אבל ההורים בחרו שהילד יישאר מחובר עם הגבלות.</param>
+public record Decision(bool Allowed, string Reason, int? MinutesLeft, bool Internet, bool Paused, bool Limited = false);
 
 /// <summary>כל ההחלטות במקום אחד, בלי תלות ב-Windows, כדי שאפשר יהיה לבדוק הכול.</summary>
 public static class PolicyEngine
@@ -39,7 +40,8 @@ public static class PolicyEngine
         bool netCut = Active(s.NoInternet, p.Id, now);
         if (!p.Enabled || Active(s.Pauses, p.Id, now)) return new(true, "", null, !netCut, true);
 
-        bool net = !netCut && (p.InternetEnabled || ActiveGrants(s, p.Id, GrantKind.Internet, now).Any());
+        bool approved = ActiveGrants(s, p.Id, GrantKind.Internet, now).Any();
+        bool net = !netCut && (p.InternetEnabled || approved);
         var local = TimeZoneInfo.ConvertTime(now, tz).DateTime;
 
         double? left = Remaining(p, s, local, out var reason);
@@ -49,7 +51,9 @@ public static class PolicyEngine
         if (extra > 0 && left is not null) { left = Math.Max(left.Value, extra); reason = ""; }
 
         if (left is null) return new(true, "", null, net, false);
-        if (left <= 0) return new(false, reason, 0, net, false);
+        if (left <= 0) return p.TimeUp == TimeUp.Limit
+            ? new(true, reason, 0, net && (!p.TimeUpNoInternet || approved), false, Limited: true)
+            : new(false, reason, 0, net, false);
         return new(true, "", (int)Math.Ceiling(left.Value), net, false);
     }
 
@@ -58,7 +62,7 @@ public static class PolicyEngine
     {
         reason = "";
         double? left = null;
-        int day = (int)local.DayOfWeek;
+        int day = HebrewDays.Index(p, local);
 
         if (UntilHoursEnd(p, local) is { } h)
         {
@@ -88,7 +92,7 @@ public static class PolicyEngine
         double minute = local.TimeOfDay.TotalMinutes;
         for (int i = 0; i < 8; i++)
         {
-            int day = ((int)local.DayOfWeek + i) % 7;
+            int day = HebrewDays.Index(p, local.Date.AddDays(i));
             double end = 1440;
             if (p.Hours.TryGetValue(day, out var ranges))
             {
@@ -108,6 +112,8 @@ public static class PolicyEngine
     {
         if (p.Role == Role.Parent || !p.Enabled || Active(s.Pauses, p.Id, now)) return null;
         if (ActiveGrants(s, p.Id, GrantKind.App, now).Any(g => Same(g.Value, exe))) return null;
+        if (p.TimeUp == TimeUp.Limit && p.TimeUpApps != TimeUpApps.All && Evaluate(p, s, now, tz).Limited
+            && p.TimeUpList.Any(a => Same(a, exe)) != (p.TimeUpApps == TimeUpApps.Only)) return "הזמן נגמר";
         if (p.HomeworkMode && !p.HomeworkApps.Any(a => Same(a, exe))) return "מצב שיעורי בית פעיל";
 
         var rule = p.Apps.FirstOrDefault(a => Same(a.Exe, exe));

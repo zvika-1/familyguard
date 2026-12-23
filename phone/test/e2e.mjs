@@ -25,7 +25,10 @@ try {
   // ילד חדש: שגיאה ברורה ואז שמירה
   await mom.getByText('הוספת ילד או אורח').click(); await mom.getByLabel('שם', { exact: true }).fill('דן <b>'); await mom.getByText('שמירה').click();
   await mom.getByText('צריך לקבוע סיסמה').waitFor();
-  await mom.getByLabel(/סיסמה, לפחות/).fill('1234'); await mom.locator('#hr0').fill('15:00-20:00'); await mom.locator('#mn0').fill('90'); await mom.getByText('העתקת יום ראשון').click(); await mom.locator('#ok6').uncheck();
+  await mom.getByLabel(/סיסמה, לפחות/).fill('1234'); await mom.locator('#hr0').fill('15:00-20:00'); assert.equal(await mom.locator('#hr1').isVisible(), false); await mom.locator('#quota').selectOption('3'); await mom.getByText('שמירה').click(); await mom.getByText('כמה דקות ביום').waitFor();
+  await mom.locator('#mn0').fill('90'); await mom.locator('#week').fill('600'); await mom.locator('#ok6').uncheck();
+  await mom.locator('#by').selectOption('each'); assert.equal(await mom.locator('#mn3').inputValue(), '90'); await mom.locator('#by').selectOption('group');
+  await mom.locator('#end').selectOption('Limit'); await mom.locator('#endapps').selectOption('Only'); await mom.getByText('שמירה').click(); await mom.getByText('לפחות תוכנה אחת').waitFor(); await mom.locator('#endlist').fill('WinWord');
   await mom.getByText('הוספת תוכנה').click(); await mom.getByLabel('שם התוכנה').fill('Game'); assert.ok(await mom.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'רוחב העריכה'); await shot(mom, 'editor'); await mom.getByText('שמירה').click();
   await mom.getByRole('heading', { name: 'דן <b>' }).waitFor();                // טקסט של ילד לא הופך ל-HTML
   // מחשב מצטרף עם הקוד
@@ -34,15 +37,20 @@ try {
   const { fid } = await db('joinCodes/' + code, t); await db(`families/${fid}/devices/${pc.localId}`, t, 'PUT', { name: 'המחשב בסלון', code }); const L = `families/${fid}/live`;
   const [uid, node] = Object.entries(await db(L + '/users', t))[0], dan = JSON.parse(node);
   assert.deepEqual(dan.Policy.Hours, { 0: [{ Start: 900, End: 1200 }], 1: [{ Start: 900, End: 1200 }], 2: [{ Start: 900, End: 1200 }], 3: [{ Start: 900, End: 1200 }], 4: [{ Start: 900, End: 1200 }], 6: [] });
-  assert.equal(dan.Policy.DailyMinutes[4], 90); assert.deepEqual(dan.Policy.Apps, [{ Exe: 'game.exe', DailyMinutes: null }]); assert.match(dan.Hash, /^210000\./);
+  assert.equal(dan.Policy.DailyMinutes[4], 90); assert.equal(dan.Policy.WeeklyMinutes, 600); assert.deepEqual([dan.Policy.TimeUp, dan.Policy.TimeUpApps, dan.Policy.TimeUpList], ['Limit', 'Only', ['winword.exe']]); assert.deepEqual(dan.Policy.Apps, [{ Exe: 'game.exe', DailyMinutes: null }]); assert.match(dan.Hash, /^210000\./);
   const d = new Date(), day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`, use = JSON.stringify({ Minutes: 42, Apps: { 'game.exe': 30, 'chrome.exe': 12 } });
   await db(`families/${fid}`, t, 'PATCH', { [`live/status/${pc.localId}`]: JSON.stringify({ At: d, User: dan.Policy.DisplayName }), [`live/usage/${day}/${uid}/${pc.localId}`]: use, [`history/${day}/${uid}/${pc.localId}`]: use, [`audit/${day}/${pc.localId}/1-0`]: JSON.stringify({ At: d, User: 'דן', Text: 'נכנס' }),
     'live/requests/r1': JSON.stringify({ Id: 'r1', UserId: uid, UserName: 'דן', Kind: 'Time', Value: '', Reason: '<img src=x onerror=alert(1)>', At: d }) });
-  await mom.getByText('המשפחה', { exact: true }).click(); await mom.getByText('עכשיו: המחשב בסלון').waitFor(); await mom.getByText(/היום 42 דק׳/).waitFor(); await mom.getByText('<img src=x').waitFor(); await shot(mom, 'home');
+  await mom.getByText('המשפחה', { exact: true }).click(); await mom.getByText('עכשיו: המחשב בסלון').waitFor(); await mom.getByText(/היום 42 דק׳/).waitFor(); await mom.getByText(/השבוע 42 דק׳ מתוך 10 שע׳/).waitFor(); await mom.getByText('<img src=x').waitFor(); await shot(mom, 'home');
   await mom.locator('.hot').getByText('30 דקות').click();
   await until(async () => !(await db(L + '/requests', t)) && JSON.parse(Object.values(await db(L + '/grants', t) || {})[0] || '{}').UserId === uid, 'approve');
   await mom.locator('.card').filter({ hasText: 'לכל המשפחה' }).getByText('נעילה עכשיו').click(); await until(async () => (await db(L + '/overrides', t))?.lock?.['*'], 'lock');
   await mom.getByText(/נעול עד/).click(); await until(async () => !(await db(L + '/overrides', t)), 'unlock');
+  // כפתור העדכון מוביל ישר לקובץ
+  await mom.locator('nav').getByText('הגדרות').click(); const apk = 'https://github.com/zvika-1/familyguard/releases/download/v9.0.0/FamilyGuard.apk'; let info = { version: '9.0.0' };
+  await mom.route('**/version.json*', (r) => r.fulfill({ json: info, headers: { 'access-control-allow-origin': '*' } }));
+  await mom.getByText('(APK)').click(); await mom.getByText('עוד לא פורסם').waitFor(); info.apk = apk; let asked = ''; await mom.route(apk, (r) => { asked = r.request().url(); r.fulfill({ status: 204 }); });
+  await mom.getByText('(APK)').click(); await until(() => asked === apk, 'apk'); await mom.unroute('**/version.json*');
   await mom.getByText('דוחות').click(); await mom.getByText('סה״כ 42 דק׳').waitFor(); await mom.getByText('נכנס').waitFor(); await shot(mom, 'reports');
   // הורה שני מצטרף, ואז מוסר
   await mom.locator('nav').getByText('הגדרות').click(); await mom.getByText('הוספת הורה').click(); const pcode = await mom.locator('.code').textContent();
@@ -50,6 +58,6 @@ try {
   await dad.getByLabel('קוד').fill(pcode); await dad.getByRole('button', { name: 'הצטרפות' }).click(); await dad.getByRole('heading', { name: 'דן <b>' }).waitFor();
   for (const th of ['night', 'kids', 'space', 'classic', 'nature', 'contrast']) { await dad.evaluate((x) => { document.documentElement.dataset.theme = x; }, th); if (th === 'night') await shot(dad, 'night'); assert.ok(await dad.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'רוחב ' + th); }
   await mom.locator('.card').filter({ hasText: 'הורים' }).getByText('הסרה').click(); await dad.getByText('משפחה חדשה').waitFor();
-  const bad = errors.filter((e) => !/permission_denied|permission denied/i.test(e)); assert.deepEqual(bad, []);
+  const bad = errors.filter((e) => !/permission_denied|permission denied|version\.json|ERR_TUNNEL|CORS|Failed to load resource/i.test(e)); assert.deepEqual(bad, []);
   console.log('phone e2e ok');
 } finally { await browser.close(); server.close(); }
