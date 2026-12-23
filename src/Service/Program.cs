@@ -62,6 +62,8 @@ namespace FamilyGuard.Service
                 catch (InvalidDataException e) { Log(e.Message); state = new(); }     // רק מוני זמן; ההגדרות נשמרות בנפרד
                 var guard = new Guard(new Family(config, state), new WindowsPlatform(Log), () => cs.Save(config), () => ss.Save(state), Log);
                 try { WindowsPlatform.UndoAll(offlineToo: false); } catch (Exception e) { Log("ניקוי: " + e); }    // שאריות מהפעלה קודמת
+                // בלי זה ילד יכול להגן על תהליך שלו מפני סגירה
+                try { System.Diagnostics.Process.EnterDebugMode(); } catch (Exception e) { Log("הרשאת סגירה: " + e.Message); }
                 Log("השירות התחיל");
 
                 var link = new JsonStore<CloudLink>(Path.Combine(Dir, "cloud.json"));

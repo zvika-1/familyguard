@@ -122,7 +122,7 @@ Restart-Service FamilyGuard
 Check (WaitFor 10 { try { (Send @{ Cmd = 'login'; UserId = 'parent'; Password = 'secret1' }).Ok } catch { $false } }) 'settings survive restart, parent signs in'
 Check ((KidStatus).NeedsLogin) 'after restart everyone signs in again'
 $log = "$env:ProgramData\FamilyGuard\service.log"; $lines = Get-Content $log -Encoding UTF8; $lines
-Check (-not ($lines -match 'Exception')) 'no errors in service log'
+Check (-not ($lines -match 'Exception')) 'no errors in service log'; Check (-not ($lines -match 'הרשאת סגירה')) 'service may close any program'
 
 $rdp | Stop-Process -ErrorAction SilentlyContinue; logoff ((query user 2>$null) -match 'fgfam' -replace '.*fgfam\s+(\S+\s+)??(\d+)\s.*', '$2') 2>$null; Start-Sleep 8
 Start-Process "$env:ProgramFiles\FamilyGuard\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES' -Wait; Start-Sleep 5

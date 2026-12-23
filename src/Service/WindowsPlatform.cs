@@ -10,6 +10,12 @@ class WindowsPlatform(Action<string> log) : IPlatform
     const string RulePrefix = "FamilyGuard-NoInternet-";
     static readonly string Win = Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd('\\') + "\\";
     static readonly string[] SystemDirs = ["System32\\", "SysWOW64\\", "SystemApps\\", "ImmersiveControlPanel\\", "WinSxS\\"];
+    // האנטי-וירוס של Windows
+    static readonly string[] Defender = [
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Microsoft", "Windows Defender") + "\\",
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Windows Defender") + "\\"];
+    /// <summary>תהליכים ש-Windows מגן עליהם ואי אפשר לסגור: לא מנסים שוב ושוב.</summary>
+    readonly ConcurrentDictionary<(int Pid, string Path), bool> _protected = new();
     readonly ConcurrentDictionary<string, string?> _original = new(StringComparer.OrdinalIgnoreCase);
 
     public IReadOnlyList<Session> ActiveSessions() =>
@@ -28,7 +34,7 @@ class WindowsPlatform(Action<string> log) : IPlatform
                     if (p.SessionId != session) continue;
                     var path = Native.ProcessPath(p.Id);
                     if (path is null) { list.Add(new(p.Id, p.ProcessName + ".exe", null, true)); continue; }
-                    bool system = IsSystem(path);
+                    bool system = IsSystem(path) || _protected.ContainsKey((p.Id, path));
                     list.Add(new(p.Id, Path.GetFileName(path), system ? null : _original.GetOrAdd(path, Original), system));
                 }
                 catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }  // נסגר בינתיים
@@ -39,6 +45,7 @@ class WindowsPlatform(Action<string> log) : IPlatform
     static bool IsSystem(string path)
     {
         if (path.StartsWith(AppContext.BaseDirectory, StringComparison.OrdinalIgnoreCase)) return true;
+        if (Defender.Any(d => path.StartsWith(d, StringComparison.OrdinalIgnoreCase))) return true;
         if (!path.StartsWith(Win, StringComparison.OrdinalIgnoreCase)) return false;
         var rest = path[Win.Length..];
         return !rest.Contains('\\') || SystemDirs.Any(d => rest.StartsWith(d, StringComparison.OrdinalIgnoreCase));
@@ -51,7 +58,12 @@ class WindowsPlatform(Action<string> log) : IPlatform
 
     public void Kill(int pid)
     {
-        try { using var p = Process.GetProcessById(pid); p.Kill(); } catch (ArgumentException) { }   // כבר נסגר
+        try { using var p = Process.GetProcessById(pid); p.Kill(); }
+        catch (ArgumentException) { }               // כבר נסגר
+        catch (System.ComponentModel.Win32Exception e) when (e.NativeErrorCode == 5)
+        {
+            if (Native.ProcessPath(pid) is { } path && _protected.TryAdd((pid, path), true)) log($"Windows מגן על {path}, ולכן הוא לא נסגר");
+        }
     }
 
     public void Disconnect(int session)
