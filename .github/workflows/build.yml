@@ -76,6 +76,8 @@ jobs:
           cp in/FamilyGuard/dist/FamilyGuard-Setup.exe files/; cp in/Android/FamilyGuard.apk files/ 2>/dev/null || true
           gh release view "v$V" >/dev/null 2>&1 || gh release create "v$V" files/* --target "$GITHUB_SHA" --title "Family Guard $V" \
             --notes "למחשב: FamilyGuard-Setup.exe. לאנדרואיד: FamilyGuard.apk. באייפון: https://zvika-1.github.io/familyguard/"
+          # גרסה שפורסמה לפני שהיה מפתח חתימה: משלימים את ה-APK
+          if [ -f files/FamilyGuard.apk ] && ! gh release view "v$V" --json assets --jq '.assets[].name' | grep -qx FamilyGuard.apk; then gh release upload "v$V" files/FamilyGuard.apk; fi
           # מה שבאמת פורסם, ולא מה שנבנה עכשיו
           mkdir out && gh release download "v$V" -D out
           URL=https://github.com/$GITHUB_REPOSITORY/releases/download/v$V
