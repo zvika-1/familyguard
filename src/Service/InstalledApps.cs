@@ -15,7 +15,7 @@ static partial class InstalledApps
 {
     static readonly HashSet<string> Skip = new(StringComparer.OrdinalIgnoreCase)
     { "msiexec.exe", "rundll32.exe", "hh.exe", "explorer.exe", "control.exe", "mmc.exe", "cscript.exe", "wscript.exe", "chrome_proxy.exe", "msedge_proxy.exe", "update.exe", "conhost.exe",
-      "familyguard.app.exe", "familyguard.service.exe", "searchhost.exe", "lockapp.exe", "wt.exe", "dfrgui.exe", "cleanmgr.exe", "msconfig.exe", "msinfo32.exe", "recoverydrive.exe", "psr.exe", "iscsicpl.exe", "odbcad32.exe", "mdsched.exe" };
+      "familyguard.app.exe", "familyguard.service.exe", "searchhost.exe", "lockapp.exe", "wt.exe", "dfrgui.exe", "cleanmgr.exe", "msconfig.exe", "msinfo32.exe", "recoverydrive.exe", "psr.exe", "iscsicpl.exe", "odbcad32.exe", "mdsched.exe", "iediagcmd.exe", "wabmig.exe" };
     [GeneratedRegex(@"unins|setup\b|\binstall|הסרת|release notes|read ?me|\bhelp\b|\bmanual\b|documentation|crash ?report|repair", RegexOptions.IgnoreCase)] private static partial Regex Junk();
     [GeneratedRegex(@"--processStart[= ]+""?([^""\s]+\.exe)", RegexOptions.IgnoreCase)] private static partial Regex Squirrel();
 

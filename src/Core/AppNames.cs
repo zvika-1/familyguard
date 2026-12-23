@@ -11,6 +11,7 @@ public static class AppNames
         ["photos.exe"] = "תמונות", ["microsoft.photos.exe"] = "תמונות", ["windowscamera.exe"] = "מצלמה", ["soundrec.exe"] = "מקליט קול", ["voicerecorder.exe"] = "מקליט קול", ["time.exe"] = "שעון", ["maps.exe"] = "מפות",
         ["hxcalendarappimm.exe"] = "לוח שנה", ["hxoutlook.exe"] = "דואר", ["winstore.app.exe"] = "החנות של Microsoft", ["microsoft.notes.exe"] = "פתקים נדבקים", ["microsoft.msn.weather.exe"] = "מזג אוויר",
         ["video.ui.exe"] = "סרטים וטלוויזיה", ["music.ui.exe"] = "מוזיקה", ["magnify.exe"] = "זכוכית מגדלת", ["osk.exe"] = "מקלדת על המסך", ["narrator.exe"] = "קריין", ["cmd.exe"] = "שורת הפקודה", ["powershell.exe"] = "PowerShell (פקודות)",
+        ["win32calc.exe"] = "מחשבון", ["mip.exe"] = "לוח קלט מתמטי", ["regedit.exe"] = "עורך הרישום", ["taskmgr.exe"] = "מנהל המשימות", ["perfmon.exe"] = "צג המשאבים", ["tabtip.exe"] = "מקלדת מגע", ["sapisvr.exe"] = "זיהוי דיבור", ["xpsrchvw.exe"] = "מציג XPS", ["wab.exe"] = "אנשי קשר",
         ["charmap.exe"] = "מפת תווים", ["mstsc.exe"] = "חיבור לשולחן עבודה מרוחק", ["phoneexperiencehost.exe"] = "קישור לטלפון", ["solitaire.exe"] = "סוליטר", ["xboxpcapp.exe"] = "אקסבוקס (Xbox)", ["gamebar.exe"] = "סרגל המשחקים",
         // Office
         ["winword.exe"] = "וורד (Word)", ["excel.exe"] = "אקסל (Excel)", ["powerpnt.exe"] = "פאוורפוינט (PowerPoint)", ["onenote.exe"] = "וואן-נוט (OneNote)", ["outlook.exe"] = "אאוטלוק (Outlook)", ["olk.exe"] = "אאוטלוק (Outlook)",
