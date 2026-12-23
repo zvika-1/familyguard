@@ -164,6 +164,7 @@ public class LoginShield(Controller c)
             foreach (var s in screens.Skip(1)) { var w = new CoverWindow { ShowActivated = false }; w.Show(); Fit(w, s); _covers.Add(w); }
             Fit(_login, screens[0]);
         }
+        FullScreen.Ensure(_login); _covers.ForEach(FullScreen.Ensure);
         _login.OnStatus(st);
         if (!_login.IsActive) { _login.Topmost = false; _login.Topmost = true; _login.Activate(); }
     }
@@ -176,6 +177,31 @@ public class LoginShield(Controller c)
         if (_login is null) return;
         KeyBlock.Off(); _login.Release(); _login = null;
         _covers.ForEach(w => w.Release()); _covers.Clear(); _layout = "";
+    }
+}
+
+/// <summary>
+/// שואל את Windows עצמו אם החלון באמת מכסה את כל הצג, ומתקן אם לא: גודל המסך יכול להשתנות
+/// תוך כדי הכניסה, ותוכנה אחרת יכולה להקטין את החלון.
+/// </summary>
+static class FullScreen
+{
+    [StructLayout(LayoutKind.Sequential)] record struct Rect(int L, int T, int R, int B);
+    [StructLayout(LayoutKind.Sequential)] struct Monitor { public int Size; public Rect All, Work; public uint Flags; }
+    [DllImport("user32")] static extern IntPtr MonitorFromWindow(IntPtr h, uint flags);
+    [DllImport("user32")] static extern bool GetMonitorInfoW(IntPtr m, ref Monitor info);
+    [DllImport("user32")] static extern bool GetWindowRect(IntPtr h, out Rect r);
+    [DllImport("user32")] static extern bool IsIconic(IntPtr h);
+    [DllImport("user32")] static extern bool ShowWindow(IntPtr h, int cmd);
+    [DllImport("user32")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int height, uint flags);
+
+    public static void Ensure(Window w)
+    {
+        if (!OperatingSystem.IsWindows() || w.TryGetPlatformHandle()?.Handle is not { } h || h == IntPtr.Zero) return;
+        if (IsIconic(h)) ShowWindow(h, 9);
+        var m = new Monitor { Size = Marshal.SizeOf<Monitor>() };
+        if (!GetMonitorInfoW(MonitorFromWindow(h, 2), ref m) || !GetWindowRect(h, out var now) || now == m.All) return;
+        SetWindowPos(h, -1, m.All.L, m.All.T, m.All.R - m.All.L, m.All.B - m.All.T, 0x10);     // -1 = מעל הכול, 0x10 = בלי לחטוף מיקוד
     }
 }
 
