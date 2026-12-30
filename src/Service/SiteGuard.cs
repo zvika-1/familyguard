@@ -190,11 +190,24 @@ class SiteGuard(Action<string> log)
         using var k = Registry.LocalMachine.CreateSubKey($@"{Nrpt}\{RuleId}");
         k.SetValue("Name", new[] { "." }, RegistryValueKind.MultiString); k.SetValue("GenericDNSServers", "127.0.0.1"); k.SetValue("ConfigOptions", 8, RegistryValueKind.DWord);
         k.SetValue("Version", 2, RegistryValueKind.DWord); k.SetValue("IPSECCARestriction", ""); k.SetValue("Comment", "Family Guard"); k.SetValue("DisplayName", "Family Guard");
+        k.Flush(); Reload();
     }
     static void RemoveRule()
     {
         using (var k = Registry.LocalMachine.OpenSubKey(Nrpt, true)) k?.DeleteSubKeyTree(RuleId, false);
-        DnsFlushResolverCache();
+        Reload(); DnsFlushResolverCache();
+    }
+
+    /// <summary>Windows מחזיק את הכללים בזיכרון. מבקשים משירות ה-DNS שלו לקרוא אותם שוב, אחרת כלל שנמחק ממשיך להפנות לשרת שכבר לא קיים.</summary>
+    static void Reload()
+    {
+        var m = OpenSCManagerW(null, null, 1); if (m == 0) return;
+        try
+        {
+            var s = OpenServiceW(m, "Dnscache", 0x40); if (s == 0) return;      // SERVICE_PAUSE_CONTINUE
+            try { ControlService(s, 6, new int[7]); } finally { CloseServiceHandle(s); }    // SERVICE_CONTROL_PARAMCHANGE
+        }
+        finally { CloseServiceHandle(m); }
     }
 
     static readonly (string Key, string Name, object Value)[] Browsers =
@@ -230,6 +243,10 @@ class SiteGuard(Action<string> log)
         Registry.LocalMachine.DeleteSubKeyTree(@"SOFTWARE\FamilyGuard", false);
     }
 
+    [DllImport("advapi32", CharSet = CharSet.Unicode)] static extern nint OpenSCManagerW(string? machine, string? db, int access);
+    [DllImport("advapi32", CharSet = CharSet.Unicode)] static extern nint OpenServiceW(nint manager, string name, int access);
+    [DllImport("advapi32")] static extern bool ControlService(nint service, int control, [Out] int[] status);
+    [DllImport("advapi32")] static extern bool CloseServiceHandle(nint h);
     [DllImport("dnsapi")] static extern bool DnsFlushResolverCache();
     [DllImport("dnsapi", CharSet = CharSet.Unicode)] static extern bool DnsFlushResolverCacheEntry_W(string name);
     [DllImport("iphlpapi")] static extern int SendARP(int dest, int src, byte[] mac, ref int len);

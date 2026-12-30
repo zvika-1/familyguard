@@ -136,6 +136,13 @@ Check (-not (KidDo 'Send @{ Cmd = "view"; Password = "1111" }').Ok) 'child canno
 # סינון אתרים: ילד עם נושאים, רשימה וחיפוש בטוח
 KidDo 'Send @{ Cmd = "logout" }' | Out-Null
 $nrpt = 'HKLM:\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig\*'
+# שאלת DNS ישירה, בלי לעבור דרך Windows: מה שתוכנה עוקפת עושה
+$rawDns = '$u = [Net.Sockets.UdpClient]::new(); $u.Client.ReceiveTimeout = 3000; $raw = try { $u.Connect("8.8.8.8", 53); $q = [byte[]](1,2,1,0,0,1,0,0,0,0,0,0,7) + [Text.Encoding]::ASCII.GetBytes("example") + [byte[]](3) + [Text.Encoding]::ASCII.GetBytes("com") + [byte[]](0,0,1,0,1); [void]$u.Send($q, $q.Length); $e = [Net.IPEndPoint]::new(0, 0); $u.Receive([ref]$e).Length -gt 12 } catch { $false }; $tcp = @(foreach ($x in @(@("9.9.9.9", 53), @("1.1.1.1", 853), @("1.1.1.1", 443))) { $c = [Net.Sockets.TcpClient]::new(); try { if ($c.ConnectAsync($x[0], $x[1]).Wait(3000)) { "$($x[0]):$($x[1])" } } catch { }; $c.Dispose() }); '
+function Online($why) {
+  curl.exe -s -S -m 10 --retry 2 --retry-all-errors -o NUL https://example.com 2>&1 | ForEach-Object { "note: $why curl $_" | Out-Host }; $ok = $LASTEXITCODE -eq 0
+  if (-not $ok) { "note: $why exit $LASTEXITCODE; example.com=$((Resolve-DnsName example.com -Type A -ErrorAction SilentlyContinue).IPAddress) example.org=$((Resolve-DnsName example.org -Type A -ErrorAction SilentlyContinue).IPAddress); effective rules: $((Get-DnsClientNrptPolicy -Effective | ForEach-Object { "$($_.Namespace)>$($_.NameServers)" }) -join ' '); adapters: $((Get-DnsClientServerAddress -AddressFamily IPv4).ServerAddresses)" | Out-Host }
+  $ok
+}
 function Filtering { [bool](Get-ItemProperty $nrpt -ErrorAction SilentlyContinue | Where-Object Comment -eq 'Family Guard') }
 Check (-not (Filtering)) 'no site filter for those who have none'
 $net = (Parent @{ Cmd = 'view' }).Parent.Network; "note: network $($net.Name) id=$($net.Id) detected='$($net.Detected)'"; Check ([bool]$net.Id -and -not $net.Detected) 'network recognised, no provider detected'
@@ -144,8 +151,10 @@ Check (KidDo 'Send @{ Cmd = "login"; UserId = "dan"; Password = "1111" }').Ok 'c
 Check (Filtering) 'filter is on'; $p = (Parent @{ Cmd = 'view' }).Parent.SiteProblem; Check (-not $p) "Windows sends every question to the filter $p"
 Check (KidWeb) 'ordinary site opens'; Check (KidWeb 'https://example.org') 'another ordinary site opens'
 Check (-not (KidWeb 'https://example.com')) 'site from the list is blocked'; Check (-not (KidWeb 'https://poki.com')) 'site by topic is blocked'; Check (-not (KidWeb 'https://www.pornhub.com')) 'adult site is blocked'
-$d = KidDo '$ErrorActionPreference = "SilentlyContinue"; $g = @((Resolve-DnsName www.google.com -Type A).IPAddress); $f = @((Resolve-DnsName forcesafesearch.google.com -Type A).IPAddress); $y = @((Resolve-DnsName www.youtube.com -Type A).IPAddress); $z = @((Resolve-DnsName restrict.youtube.com -Type A).IPAddress); @{ safe = [bool]($g | Where-Object { $_ -in $f }); tube = [bool]($y | Where-Object { $_ -in $z }); other = [bool](Resolve-DnsName example.com -Server 8.8.8.8 -Type A -DnsOnly -QuickTimeout); tcp = [bool](Resolve-DnsName example.com -Server 9.9.9.9 -Type A -TcpOnly -QuickTimeout) }'
-Check ($d.safe) 'Google is forced to safe search'; Check ($d.tube) 'YouTube is restricted'; Check ($null -ne $d -and -not $d.other -and -not $d.tcp) 'child cannot ask another DNS server'
+$d = KidDo ($rawDns + '$ErrorActionPreference = "SilentlyContinue"; $g = @((Resolve-DnsName www.google.com -Type A).IPAddress); $f = @((Resolve-DnsName forcesafesearch.google.com -Type A).IPAddress); $y = @((Resolve-DnsName www.youtube.com -Type A).IPAddress); $z = @((Resolve-DnsName restrict.youtube.com -Type A).IPAddress); @{ safe = [bool]($g | Where-Object { $_ -in $f }); tube = [bool]($y | Where-Object { $_ -in $z }); raw = $raw; tcp = "$tcp"; other = "$((Resolve-DnsName example.com -Server 8.8.8.8 -Type A -DnsOnly -QuickTimeout).IPAddress)"; other2 = "$((Resolve-DnsName example.com -Server 9.9.9.9 -Type A -TcpOnly -QuickTimeout).IPAddress)" }')
+$free = & ([scriptblock]::Create($rawDns + '@{ raw = $raw; tcp = "$tcp" }')); "note: direct DNS: admin raw=$($free.raw) tcp=$($free.tcp) | child raw=$($d.raw) tcp=$($d.tcp) resolve=$($d.other) / $($d.other2)"
+Check ($free.raw -and $free.tcp) 'direct DNS works for others on this computer'
+Check ($d.safe) 'Google is forced to safe search'; Check ($d.tube) 'YouTube is restricted'; Check ($null -ne $d -and -not $d.raw -and -not $d.tcp) 'child cannot reach another DNS server'; Check ($null -ne $d -and $d.other -in '', '0.0.0.0' -and $d.other2 -in '', '0.0.0.0') 'Windows does not ask another server for the child'
 Check (-not (KidWeb '--doh-url https://1.1.1.1/dns-query https://example.com')) 'child cannot use encrypted DNS'
 $chrome = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"
 KidRun 'fg6' $chrome '--no-first-run --no-default-browser-check --user-data-dir=C:\fgtmp\chrome https://poki.com'
@@ -160,11 +169,11 @@ Check (Parent @{ Cmd = 'grant'; UserId = 'dan'; Kind = 'Site'; Value = 'example.
 Check (KidWeb 'https://example.com') 'approved site opens'; Check (-not (KidWeb 'https://poki.com')) 'the rest stays blocked'
 # השירות נהרג: Windows מפעיל אותו שוב, והמחשב לא נשאר בלי אינטרנט
 Stop-Process -Name FamilyGuard.Service -Force; Check (WaitFor 40 { try { (Send @{ Cmd = 'status' }).Status.NeedsLogin -ne $null } catch { $false } }) 'service comes back after being killed'; Start-Sleep 4
-Check (-not (Filtering)) 'filter was cleaned after the crash'; curl.exe -s -m 10 --retry 2 --retry-all-errors -o NUL https://example.com; Check ($LASTEXITCODE -eq 0) 'computer is online after the crash'
+Check (-not (Filtering)) 'filter was cleaned after the crash'; Check (Online 'crash') 'computer is online after the crash'
 Check (KidDo 'Send @{ Cmd = "login"; UserId = "noa"; Password = "2222" }').Ok 'child without internet signs in'; Check (-not (KidWeb 'https://example.org')) 'she is offline'
 Parent @{ Cmd = 'grant'; UserId = 'noa'; Kind = 'Site'; Value = 'example.org'; Minutes = 15 } | Out-Null; Start-Sleep 5
 Check (KidWeb 'https://example.org') 'one approved site opens for her'; Check (-not (KidWeb 'https://example.com')) 'and nothing else does'
-KidDo 'Send @{ Cmd = "logout" }' | Out-Null; Start-Sleep 4; Check (-not (Filtering)) 'filter is off when nobody needs it'
+KidDo 'Send @{ Cmd = "logout" }' | Out-Null; Start-Sleep 4; Check (-not (Filtering)) 'filter is off when nobody needs it'; Check (Online 'logout') 'computer is online after sign out'
 Check (@(Get-NetFirewallRule -DisplayName 'FamilyGuard-Dns-*' -ErrorAction SilentlyContinue).Count -eq 0) 'DNS rules removed on sign out'
 $pol = 'HKLM:\SOFTWARE\Policies\Google\Chrome'; Check ((Get-ItemProperty $pol).DnsOverHttpsMode -eq 'off') 'Chrome uses the computer DNS'
 
