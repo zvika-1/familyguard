@@ -169,11 +169,15 @@ Check (Parent @{ Cmd = 'grant'; UserId = 'dan'; Kind = 'Site'; Value = 'example.
 Check (KidWeb 'https://example.com') 'approved site opens'; Check (-not (KidWeb 'https://poki.com')) 'the rest stays blocked'
 # השירות נהרג: Windows מפעיל אותו שוב, והמחשב לא נשאר בלי אינטרנט
 Stop-Process -Name FamilyGuard.Service -Force; Check (WaitFor 40 { try { (Send @{ Cmd = 'status' }).Status.NeedsLogin -ne $null } catch { $false } }) 'service comes back after being killed'; Start-Sleep 4
-Check (-not (Filtering)) 'filter was cleaned after the crash'; Check (Online 'crash') 'computer is online after the crash'
+Check (-not (Filtering)) 'filter was cleaned after the crash'; $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+# אחרי הפעלה מחדש אף אחד לא מחובר, ולכן האינטרנט חסום לכולם עד הכניסה
+Check ([bool](Get-NetFirewallRule -DisplayName "FamilyGuard-NoInternet-$me" -ErrorAction SilentlyContinue)) 'after the crash nobody is signed in, so the internet is closed'
+Check (Send @{ Cmd = 'login'; UserId = 'parent'; Password = 'secret1' }).Ok 'parent signs in after the crash'; Start-Sleep 3
+Check (Online 'crash') 'parent is online after the crash'
 Check (KidDo 'Send @{ Cmd = "login"; UserId = "noa"; Password = "2222" }').Ok 'child without internet signs in'; Check (-not (KidWeb 'https://example.org')) 'she is offline'
 Parent @{ Cmd = 'grant'; UserId = 'noa'; Kind = 'Site'; Value = 'example.org'; Minutes = 15 } | Out-Null; Start-Sleep 5
 Check (KidWeb 'https://example.org') 'one approved site opens for her'; Check (-not (KidWeb 'https://example.com')) 'and nothing else does'
-KidDo 'Send @{ Cmd = "logout" }' | Out-Null; Start-Sleep 4; Check (-not (Filtering)) 'filter is off when nobody needs it'; Check (Online 'logout') 'computer is online after sign out'
+KidDo 'Send @{ Cmd = "logout" }' | Out-Null; Start-Sleep 4; Check (-not (Filtering)) 'filter is off when nobody needs it'; Check (Online 'logout') 'parent stays online after the child signs out'
 Check (@(Get-NetFirewallRule -DisplayName 'FamilyGuard-Dns-*' -ErrorAction SilentlyContinue).Count -eq 0) 'DNS rules removed on sign out'
 $pol = 'HKLM:\SOFTWARE\Policies\Google\Chrome'; Check ((Get-ItemProperty $pol).DnsOverHttpsMode -eq 'off') 'Chrome uses the computer DNS'
 
