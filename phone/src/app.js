@@ -96,15 +96,16 @@ const what = (x) => x.Kind === 'App' ? appName(x.Value) : x.Value;
 function home() {
   const now = new Date(), today = M.dayKey(now);
   show(h`<div class="row top"><h1>${S.name}</h1><span id="offline" class="bad" hidden>אין חיבור</span></div>
-    ${S.requests.map((q) => h`<section class="card hot"><h2>${q.UserName} מבקש/ת: ${M.KINDS[q.Kind]} <bdi>${what(q)}</bdi>${q.Minutes ? `, ${q.Minutes} דקות` : ''}</h2><p>${q.Reason || 'בלי הסבר'}</p>${q.Kind === 'Internet' && q.Value && h`<p class="muted">סינון לפי אתר עוד לא קיים, ולכן אישור פותח את כל האינטרנט לזמן הזה.</p>`}<p class="muted">${time(q.At)}</p>
-      <div class="row">${[15, 30, 60].map((m) => btn('approve', `${m} דקות`, 'main', { id: q.Id, m }))}${btn('deny', 'דחייה', 'danger', { id: q.Id })}</div></section>`)}
+    ${S.requests.map((q) => h`<section class="card hot"><h2>${q.UserName} מבקש/ת: ${M.KINDS[q.Kind]} <bdi>${what(q)}</bdi>${q.Minutes ? `, ${q.Minutes} דקות` : ''}</h2><p>${q.Reason || 'בלי הסבר'}</p>${q.Kind === 'Internet' && q.Value && h`<p class="muted">הבקשה הגיעה ממחשב עם גרסה ישנה: אישור פותח את כל האינטרנט לזמן הזה.</p>`}${/^https?:/.test(q.Link || '') && h`<a href="${q.Link}" target="_blank" rel="noopener noreferrer" dir="ltr">${q.Link}</a>`}<p class="muted">${time(q.At)}</p>
+      <div class="row">${[15, 30, 60].map((m) => btn('approve', `${m} דקות`, 'main', { id: q.Id, m }))}${q.Kind === 'Site' && btn('forever', 'לתמיד', '', { u: q.UserId, site: q.Value, id: q.Id })}${btn('deny', 'דחייה', 'danger', { id: q.Id })}</div></section>`)}
     ${!S.computers.length && h`<section class="card hot"><h2>עוד לא חובר מחשב</h2><p>התקינו את Family Guard במחשב, ואז הוסיפו אותו כאן.</p>${btn('code', 'הוספת מחשב', 'main', { kind: 'device' })}</section>`}
+    ${S.computers.filter((c) => c.online && c.problem).map((c) => h`<section class="card hot"><h2 class="bad">סינון האתרים לא פועל ב${c.name}</h2><p>${c.problem}</p></section>`)}
     ${S.users.length > 0 && h`<section class="card"><h2>לכל המשפחה</h2>${controls('*', 'כולם')}</section>`}
     ${S.users.map(({ Policy: p, Hash }) => {
       const used = S.usage[p.Id]?.[today] || 0, max = p.DailyMinutes?.[M.dayIndex(p, now)], week = M.daysBack(now.getDay() + 1).reduce((a, d) => a + (S.usage[p.Id]?.[d] || 0), 0), where = S.computers.filter((c) => c.online && c.user.split(', ').includes(p.DisplayName));
       const extra = S.grants.filter((g) => g.UserId === p.Id);
       return h`<section class="card"><div class="row top"><h2>${p.DisplayName}${p.Role === 'Guest' ? ' (אורח)' : p.Role === 'Parent' ? ' (בלי הגבלות)' : ''}</h2>${where.length > 0 && h`<span class="on">עכשיו: ${where.map((c) => c.name).join(', ')}</span>`}</div>
-        <p class="muted">היום ${M.dur(used)}${max !== undefined ? ` מתוך ${M.dur(max)}` : ''}${p.WeeklyMinutes ? ` · השבוע ${M.dur(week)} מתוך ${M.dur(p.WeeklyMinutes)}` : ''}${p.InternetEnabled === false ? ' · בלי אינטרנט' : ''}${p.HomeworkMode ? ' · שיעורי בית' : ''}${p.Enabled === false ? ' · ההגבלות כבויות' : ''}</p>
+        <p class="muted">היום ${M.dur(used)}${max !== undefined ? ` מתוך ${M.dur(max)}` : ''}${p.WeeklyMinutes ? ` · השבוע ${M.dur(week)} מתוך ${M.dur(p.WeeklyMinutes)}` : ''}${p.InternetEnabled === false ? ' · בלי אינטרנט' : p.Role === 'Parent' ? '' : { Filter: ' · אתרים מסוננים', Only: ' · רק אתרים מהרשימה' }[p.Sites] || ' · אתרים: בלי סינון'}${p.HomeworkMode ? ' · שיעורי בית' : ''}${p.Enabled === false ? ' · ההגבלות כבויות' : ''}</p>
         ${extra.map((g) => h`<p class="on">אושר: ${M.KINDS[g.Kind]} <bdi>${what(g)}</bdi> עד ${time(g.Until)}</p>`)}
         ${!Hash && p.Role !== 'Guest' && h`<p class="bad">אין סיסמה, ולכן אי אפשר להיכנס. קבעו אותה בהגדרות.</p>`}
         ${p.Role !== 'Parent' && h`<div class="row">${[15, 30, 60].map((m) => btn('add', `+${m} דק׳`, '', { id: p.Id, m }))}</div>${controls(p.Id, p.DisplayName)}`}
@@ -115,7 +116,7 @@ function home() {
 }
 
 function editor() {
-  const src = S.users.find((u) => u.Policy.Id === view.id), p = src ? { ...M.emptyPolicy(), ...src.Policy } : M.emptyPolicy(); view.policy = p;
+  const src = S.users.find((u) => u.Policy.Id === view.id), p = src ? { ...M.emptyPolicy(), ...src.Policy } : { ...M.emptyPolicy(), Sites: 'Filter', BlockedTopics: [...M.SAFE_TOPICS] }; view.policy = p;
   const same = (d) => J([p.Hours[d], p.DailyMinutes[d]]) === J([p.Hours[0], p.DailyMinutes[0]]), quota = (Object.keys(p.DailyMinutes).length ? 1 : 0) + (p.WeeklyMinutes ? 2 : 0);
   const pick = (id, label, now, all) => h`<label>${label}<select id="${id}">${all.map(([v, t]) => h`<option value="${v}" ${String(now) === String(v) ? new Html('selected') : ''}>${t}</option>`)}</select></label>`;
   view.lists = { end: p.TimeUpList.map((Exe) => ({ Exe })), hw: p.HomeworkApps.map((Exe) => ({ Exe })), apps: p.Apps.map((a) => ({ Exe: a.Exe, min: a.DailyMinutes ?? '' })) };
@@ -140,6 +141,12 @@ function editor() {
       <div id="endbox" class="list"><label class="check"><input type="checkbox" id="endnet" ${p.TimeUpNoInternet ? new Html('checked') : ''}>האינטרנט מתנתק</label>
       ${pick('endapps', 'תוכנות אחרי שנגמר הזמן', p.TimeUpApps, [['All', 'כל התוכנות נפתחות'], ['Only', 'רק התוכנות שברשימה (לבנה)'], ['Except', 'הכול חוץ מהרשימה (שחורה)']])}
       <div id="l-end" class="list"></div></div></section>
+    <section class="card"><h2>אתרים</h2>${pick('sites', 'איך מסננים', p.Sites, [['Off', 'בלי סינון ובלי רישום'], ['Filter', 'חסימה לפי נושאים ורשימות'], ['Only', 'רק אתרים שברשימת המותרים']])}
+      <div id="sitebox" class="list"><div id="topics">${Object.entries(M.TOPICS).map(([k, t]) => h`<label class="check"><input type="checkbox" data-topic="${k}" ${on(p.BlockedTopics.includes(k))}>${t}</label>`)}</div>
+      <label class="check"><input type="checkbox" id="safe" ${on(p.SafeSearch)}>חיפוש בטוח בגוגל, בבינג וב-DuckDuckGo</label><label class="check"><input type="checkbox" id="tube" ${on(p.SafeYoutube)}>יוטיוב במצב מוגבל</label>
+      <label>אתרים מותרים תמיד, אחד בכל שורה<textarea id="yes" dir="ltr" rows="3" placeholder="example.com" autocapitalize="off" autocomplete="off" spellcheck="false">${p.AllowedSites.join('\n')}</textarea></label>
+      <label id="nol">אתרים חסומים, אחד בכל שורה<textarea id="no" dir="ltr" rows="3" placeholder="example.com" autocapitalize="off" autocomplete="off" spellcheck="false">${p.BlockedSites.join('\n')}</textarea></label>
+      <p class="muted">אתר מותר נפתח גם אם הנושא שלו חסום. האתרים נרשמים בדוח, ושינוי מתחיל לפעול בתוך דקה.</p></div></section>
     <section class="card"><h2>תוכנות</h2><p class="muted">בלי מספר דקות התוכנה חסומה לגמרי.</p><div id="l-apps" class="list"></div></section>
     <section class="card"><h2>שיעורי בית</h2><p class="muted">רק התוכנות שתבחרו כאן נפתחות. אחרי שתבחרו, הילד יוכל להיכנס לשיעורי בית בעצמו ולחזור. אם הזמן לא נספר, אפשר להמשיך בשיעורי בית גם כשזמן השימוש נגמר, בתוך שעות הפעילות.</p><div id="l-hw" class="list"></div>
       <label class="check"><input type="checkbox" id="hwnet" ${on(p.HomeworkNoInternet)}>האינטרנט מנותק</label>
@@ -175,6 +182,7 @@ function layout() {
   M.DAYS.forEach((d, i) => { el('dn' + i).textContent = i === 0 && group ? 'ימי חול (ראשון עד חמישי)' : i === 5 && holy ? 'שישי וערב חג' : i === 6 && holy ? 'שבת וחג' : 'יום ' + d; });
   document.querySelectorAll('.mins').forEach((x) => { x.hidden = !(q & 1); }); el('weekl').hidden = !(q & 2);
   el('endbox').hidden = el('end').value === 'Lock'; el('l-end').hidden = el('endapps').value === 'All';
+  el('sitebox').hidden = el('sites').value === 'Off'; el('topics').hidden = el('nol').hidden = el('sites').value !== 'Filter';
   el('sbl').hidden = !el('sbon').checked; el('sal').hidden = !el('saon').checked;
 }
 
@@ -199,6 +207,8 @@ async function save() {
     p.Apps = view.lists.apps.map((a) => ({ Exe: a.Exe, DailyMinutes: M.number(String(a.min), appName(a.Exe), 1440) }));
     Object.assign(p, { HomeworkMode: v('hw').checked, HomeworkApps: view.lists.hw.map((a) => a.Exe), HomeworkNoInternet: v('hwnet').checked, HomeworkCounts: v('hwcount').checked, Theme: v('ptheme').value });
     if (p.HomeworkMode && !p.HomeworkApps.length) throw new Error('שיעורי בית: צריך לבחור לפחות תוכנה אחת');
+    Object.assign(p, { Sites: v('sites').value, SafeSearch: v('safe').checked, SafeYoutube: v('tube').checked, BlockedTopics: [...document.querySelectorAll('[data-topic]:checked')].map((x) => x.dataset.topic), AllowedSites: M.sites(v('yes').value), BlockedSites: M.sites(v('no').value) });
+    if (p.Sites === 'Only' && !p.AllowedSites.length) throw new Error('אתרים: צריך לכתוב לפחות אתר אחד ברשימת המותרים');
     const shabbat = (on, id) => { if (!v(on).checked) return null; const n = M.number(v(id).value, 'זמני שבת', 1440); if (n === null) throw new Error('זמני שבת: צריך לכתוב כמה דקות'); return n; };
     p.ShabbatBefore = shabbat('sbon', 'sb'); p.ShabbatAfter = shabbat('saon', 'sa');
     const pw = v('pw').value; let Hash = src?.Hash ?? null;
@@ -222,7 +232,9 @@ async function reports() {
   show(h`<div class="row top"><h1>דוחות</h1>${btn('refresh', 'רענון')}</div><p class="muted">7 הימים האחרונים, מכל המחשבים. המידע נשמר חודשיים.</p>
     ${S.users.filter((u) => u.Policy.Role !== 'Parent').map(({ Policy: p }) => { const r = M.report(history, p.Id, days), top = Math.max(60, ...r.perDay.map((x) => x.minutes)); return h`<section class="card"><h2>${p.DisplayName}</h2><p>סה״כ ${M.dur(r.total)}${r.homework > 0 && `, ועוד ${M.dur(r.homework)} שיעורי בית שלא נספרו`}</p>
       <div class="bars" role="img" aria-label="דקות בכל יום">${[...r.perDay].reverse().map((x) => h`<div><span>${Math.round(x.minutes) || ''}</span><i style="height:${Math.round(x.minutes / top * 70)}px"></i><span>${'אבגדהוש'[new Date(x.day + 'T12:00').getDay()]}׳</span></div>`)}</div>
-      <div class="list">${r.apps.slice(0, 10).map(([a, m]) => h`<div><bdi>${appName(a)}</bdi><span class="muted">${M.dur(m)}</span></div>`)}</div></section>`; })}
+      <div class="list">${r.apps.slice(0, 10).map(([a, m]) => h`<div><bdi>${appName(a)}</bdi><span class="muted">${M.dur(m)}</span></div>`)}</div>
+      ${r.sites.length > 0 && h`<h3>אתרים שנפתחו</h3><p dir="ltr">${r.sites.slice(0, 40).join(' · ')}</p>`}
+      ${r.blocked.length > 0 && h`<h3>אתרים שנחסמו</h3><p class="muted">גם אתרים שדף אחר ניסה לטעון ברקע, בלי שהילד פתח אותם.</p><div class="list">${r.blocked.slice(0, 20).map(([s, why]) => h`<div class="site"><span><bdi>${s}</bdi> <span class="muted">${why}</span></span>${p.AllowedSites?.includes(s) ? h`<span class="on">מותר</span>` : btn('forever', 'לאשר לתמיד', '', { u: p.Id, site: s })}</div>`)}</div>`}</section>`; })}
     <section class="card"><h2>יומן</h2><div class="list">${log.map((e) => h`<p class="muted">${new Date(e.At).toLocaleString('he-IL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} ${e.pc} · ${e.User}: ${e.Text}</p>`)}</div></section>`, true);
 }
 
@@ -230,6 +242,7 @@ function settings() {
   show(h`<h1>הגדרות</h1>
     <section class="card"><h2>מחשבים</h2>${S.computers.map((c) => h`<div class="row top"><span>${c.name}<br><span class="muted">${c.online ? `מחובר${c.user ? ', ' + c.user : ''}` : c.at ? `לא מחובר מאז ${new Date(c.at).toLocaleString('he-IL', { dateStyle: 'short', timeStyle: 'short' })}` : 'עוד לא התחבר'}</span></span>${btn('unpc', 'הסרה', 'danger', { id: c.id, name: c.name })}</div>`)}
       ${btn('code', 'הוספת מחשב', 'main', { kind: 'device' })}</section>
+    ${networks()}
     <section class="card"><h2>הורים</h2>${S.parents.map((p) => h`<div class="row top"><bdi>${p.email}</bdi>${p.id === user.uid ? h`<span class="muted">זה אתם</span>` : btn('unparent', 'הסרה', 'danger', { id: p.id, name: p.email })}</div>`)}${btn('code', 'הוספת הורה', '', { kind: 'parent' })}</section>
     ${view.code && h`<section class="card hot"><h2>${view.kind === 'device' ? 'קוד לחיבור מחשב' : 'קוד להורה השני'}</h2><p class="code">${view.code.slice(0, 4)}-${view.code.slice(4)}</p><p>${view.kind === 'device' ? 'במחשב: Family Guard, כניסת הורים, הגדרות, "אפליקציית ההורים בטלפון". הקלידו את הקוד.' : 'בטלפון השני: נכנסים עם Google ומקלידים את הקוד בהצטרפות. לתת רק להורה השני!'}</p><p class="muted">בתוקף עד ${time(view.exp)}, לשימוש אחד.</p></section>`}
     <section class="card"><h2>במחשבים</h2><label>אזהרות לפני סיום הזמן, בדקות<input id="warn" dir="ltr" value="${S.settings.WarnMinutes.join(', ')}"></label>
@@ -238,6 +251,17 @@ function settings() {
     <section class="card"><label>ערכת נושא בטלפון<select id="theme">${Object.entries(THEMES).map(([k, t]) => h`<option value="${k}" ${document.documentElement.dataset.theme === k ? new Html('selected') : ''}>${t}</option>`)}</select></label></section>
     ${updateCard()}
     <section class="card"><p class="muted">מחוברים בתור <bdi>${user.email}</bdi></p>${btn('logout', 'יציאה מהחשבון')}</section>`, true);
+}
+
+// ---------- רשתות עם נטפרי, רימון וכדומה ----------
+function networks() {
+  const now = new Map(); for (const c of S.computers) if (c.net?.Id) { const n = now.get(c.net.Id) || { ...c.net, pcs: [] }; n.pcs.push(c.name); n.Detected ||= c.net.Detected; now.set(c.net.Id, n); }
+  for (const m of S.settings.Networks || []) if (!now.has(m.Id)) now.set(m.Id, { Id: m.Id, Name: m.Name, Detected: '', pcs: [] });
+  view.nets = [...now.values()];
+  return h`<section class="card"><h2>רשת עם נטפרי, רימון או סינון אחר</h2><p class="muted">ברשת מסומנת Family Guard משאיר לספק את מה שהוא חוסם ממילא (תוכן למבוגרים, הימורים, סמים, היכרויות, הורדות פיראטיות וחיפוש בטוח). שאר הנושאים, הרשימות, הזמנים והדוחות ממשיכים כרגיל. ברשת אחרת הסינון המלא חוזר לבד.</p>
+    ${view.nets.map((n, i) => { const m = (S.settings.Networks || []).find((x) => x.Id === n.Id), v = m ? m.Provider : 'auto', opt = (k, t) => h`<option value="${k}" ${v === k ? new Html('selected') : ''}>${t}</option>`; return h`<div class="day"><label>${n.Name}${n.pcs.length > 0 && ` (${n.pcs.join(', ')})`}<select data-net="${i}">${opt('auto', `אוטומטי (${n.Detected ? 'זוהה ' + (M.PROVIDERS[n.Detected] || n.Detected) : 'לא זוהה סינון'})`)}${opt('', 'אין סינון ברשת הזאת')}${Object.entries(M.PROVIDERS).map(([k, t]) => opt(k, t))}</select></label>
+      <label class="check"><input type="checkbox" data-too="${i}" ${m?.FilterToo ? new Html('checked') : ''}>לסנן גם כאן את כל הנושאים</label></div>`; })}
+    ${view.nets.length ? btn('savenet', 'שמירת הרשתות', 'main') : h`<p>הרשת תופיע כאן אחרי שמחשב עם גרסה 0.6 ומעלה יתחבר.</p>`}</section>`;
 }
 
 // ---------- עדכון ----------
@@ -291,6 +315,16 @@ const acts = {
     document.querySelector('.code')?.scrollIntoView({ block: 'center' });
   },
   async approve(d) { const q = S.requests.find((x) => x.Id === d.id), g = M.grant(q.UserId, +d.m, q.Kind, q.Value); await live({ [`grants/${g.Id}`]: J(g), [`requests/${q.Id}`]: null }); toast(`אושר ל${q.UserName}`); },
+  async forever(d) {
+    const u = S.users.find((x) => x.Policy.Id === d.u); if (!u) return toast('המשתמש לא נמצא');
+    const p = { ...M.emptyPolicy(), ...u.Policy }; if (p.Sites === 'Off') p.Sites = 'Filter';
+    p.AllowedSites = [...new Set([...p.AllowedSites, d.site])]; p.BlockedSites = p.BlockedSites.filter((x) => x !== d.site);
+    await live({ [`users/${p.Id}`]: J({ ...u, Policy: p }), ...(d.id ? { [`requests/${d.id}`]: null } : {}) }); toast(`${d.site} אושר לתמיד`); if (view.name === 'reports') render();
+  },
+  async savenet() {
+    const Networks = view.nets.flatMap((n, i) => { const v = document.querySelector(`[data-net="${i}"]`).value; return v === 'auto' ? [] : [{ Id: n.Id, Name: n.Name, Provider: v, FilterToo: !!v && document.querySelector(`[data-too="${i}"]`).checked }]; });
+    await live({ settings: J({ ...S.settings, Networks }) }); toast('נשמר');
+  },
   async deny(d) { await live({ [`requests/${d.id}`]: null }); toast('נדחה'); },
   async add(d) { const g = M.grant(d.id, +d.m); await live({ [`grants/${g.Id}`]: J(g) }); toast(`נוספו ${d.m} דקות מעכשיו`); },
   async override(d) { const m = d.m === '0' ? 0 : durations[d.id] || 60; await live({ [`overrides/${d.k}/${d.id}`]: m ? J(M.override(d.id, m)) : null }); toast(m ? 'בוצע' : 'בוטל'); },
@@ -313,7 +347,7 @@ document.addEventListener('click', async (e) => {
   const b = e.target.closest('[data-act]'); if (!b || b.disabled) return;
   b.disabled = true; try { await acts[b.dataset.act](b.dataset); } catch (x) { fail(x); } finally { b.disabled = false; }
 });
-document.addEventListener('change', (e) => { if (e.target.id === 'theme') theme(e.target.value); if (e.target.id === 'by' && e.target.value === 'each') copyWeek(); if (['by', 'holy', 'quota', 'end', 'endapps', 'sbon', 'saon'].includes(e.target.id)) layout(); if (e.target.dataset.exe) setApp(view.pick, e.target.dataset.exe, e.target.checked); if (e.target.dataset.dur) durations[e.target.dataset.dur] = +e.target.value; });
+document.addEventListener('change', (e) => { if (e.target.id === 'sites' && e.target.value === 'Filter' && view.policy.Sites === 'Off' && !document.querySelector('[data-topic]:checked')) M.SAFE_TOPICS.forEach((t) => { document.querySelector(`[data-topic=${t}]`).checked = true; }); if (e.target.id === 'theme') theme(e.target.value); if (e.target.id === 'by' && e.target.value === 'each') copyWeek(); if (['by', 'holy', 'quota', 'end', 'endapps', 'sbon', 'saon', 'sites'].includes(e.target.id)) layout(); if (e.target.dataset.exe) setApp(view.pick, e.target.dataset.exe, e.target.checked); if (e.target.dataset.dur) durations[e.target.dataset.dur] = +e.target.value; });
 
 document.addEventListener('input', (e) => { if (e.target.id === 'find') drawAll(); if (e.target.dataset.min) view.lists.apps[e.target.dataset.min].min = e.target.value; });
 

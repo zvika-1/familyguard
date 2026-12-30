@@ -42,6 +42,10 @@ public class Status
     /// <summary>הזמן נגמר והילד נשאר מחובר. מה מותר עכשיו, במילים. null = לא במצב הזה.</summary>
     public string? Limited { get; set; }
     public bool Internet { get; set; } = true;
+    /// <summary>האינטרנט חסום, חוץ מאתרים שההורים אישרו עכשיו.</summary>
+    public bool SitesOnly { get; set; }
+    /// <summary>אתרים שנחסמו ממש עכשיו, מהאחרון לראשון.</summary>
+    public List<BlockedSite> BlockedSites { get; set; } = new();
     /// <summary>מצב שיעורי בית, במילים. null = כבוי.</summary>
     public string? Homework { get; set; }
     /// <summary>אף אחד לא נכנס: מציגים את מסך הכניסה מעל הכול.</summary>
@@ -65,6 +69,9 @@ public class ParentView
     public FamilyState State { get; set; } = new();
     public bool SignOutOnAway { get; set; }
     public string City { get; set; } = "";
+    public List<NetworkMark> Networks { get; set; } = new();
+    public NetworkInfo? Network { get; set; }
+    public string? SiteProblem { get; set; }
     /// <summary>משתמשים שכבר יש להם סיסמה.</summary>
     public List<string> WithPassword { get; set; } = new();
     /// <summary>חשבון ה-Windows הנוכחי הוא מנהל: ילד שמשתמש בו יכול לעקוף את התוכנה.</summary>
@@ -72,4 +79,5 @@ public class ParentView
     public CloudInfo? Cloud { get; set; }
 }
 
+public record BlockedSite(string Site, string Reason);
 public record LoginUser(string Id, string Name, bool NeedsPassword, bool Homework = false);

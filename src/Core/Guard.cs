@@ -15,6 +15,9 @@ public class Guard(Family family, IPlatform os, Action saveConfig, Action saveSt
         public DateTimeOffset LastPoll, LastStart, UiMissingSince;
         public bool? NetBlocked, TaskBlocked;
         public bool Limited, Homework;
+        /// <summary>מה הופעל עכשיו בסינון האתרים. null = כלום.</summary>
+        public string? SitesKey; public DateTimeOffset SitesRetry;
+        public readonly List<(BlockedSite Site, DateTimeOffset At)> Blocked = new();
         public readonly List<string> Notices = new();
         public readonly Dictionary<string, DateTimeOffset> AppNotice = new();
     }
@@ -48,7 +51,7 @@ public class Guard(Family family, IPlatform os, Action saveConfig, Action saveSt
         if (l.UserId is null) return;
         family.Audit(l.UserId == ParentId ? "הורים" : UserOf(l)?.DisplayName ?? "", audit, now);
         (l.UserId, l.Message, l.LastLeft, l.Homework) = (null, message, null, false);
-        l.Notices.Clear();
+        l.Notices.Clear(); l.Blocked.Clear();
     }
 
     // ---------- ניטור ----------
@@ -62,7 +65,8 @@ public class Guard(Family family, IPlatform os, Action saveConfig, Action saveSt
             var sessions = os.ActiveSessions();
             // התנתקו מ-Windows או החליפו חשבון: לא נשארים מחוברים ברקע
             foreach (var id in _live.Keys.Except(sessions.Select(s => s.Id)).ToList())
-            { SignOut(_live[id], null, "יציאה מ-Windows", now); _live.Remove(id); }
+            { SignOut(_live[id], null, "יציאה מ-Windows", now); SetSites(_live[id], null, now); _live.Remove(id); }
+            Try("sites", () => CollectSites(now));
             foreach (var s in sessions) Try("session", () => TickSession(s, now, elapsed));
             if (now - _lastPrune > TimeSpan.FromHours(6) || now < _lastPrune) { family.Prune(now); _lastPrune = now; }
             if (now - _lastSave > TimeSpan.FromMinutes(1) || now < _lastSave) { saveState(); _lastSave = now; }
@@ -124,11 +128,39 @@ public class Guard(Family family, IPlatform os, Action saveConfig, Action saveSt
     /// <summary>אינטרנט ומנהל המשימות לפי מי שמחובר. כשאף אחד לא מחובר, שניהם חסומים.</summary>
     void ApplyAccount(Live l, Decision? d, DateTimeOffset now)
     {
-        bool net = !SignedIn(l) || (!Unlimited(l) && d is { Internet: false });
+        var u = Active(l, UserOf(l));
+        var rules = u is null || d is not { Allowed: true } || Unlimited(l) ? null : SiteRules.For(u, d, PolicyEngine.GrantedSites(family.State, u.Id, now), family.Filtered(os.Network));
+        SetSites(l, rules, now);
+        // "רק האתרים האלה" בלי סינון שעובד היה פותח הכול, ולכן אז חוסמים
+        bool onlyFailed = rules is { Only: true, Open: false } && (l.SitesKey is null || os.SiteProblem is not null);
+        bool net = !SignedIn(l) || (!Unlimited(l) && (d is { Internet: false, SitesOnly: false } || onlyFailed));
         if (l.NetBlocked != net) Try("internet", () => { os.SetInternetBlocked(l.WindowsUser, net); l.NetBlocked = net; });
         bool task = !Unlimited(l);
         if (l.TaskBlocked != task) Try("taskmgr", () => { os.SetTaskManagerBlocked(l.WindowsUser, task); l.TaskBlocked = task; });
     }
+
+    void SetSites(Live l, SiteRules? rules, DateTimeOffset now)
+    {
+        if (l.SitesKey == rules?.Key || now < l.SitesRetry) return;
+        l.SitesRetry = now.AddSeconds(30);              // לא הצליח? מנסים שוב בעוד חצי דקה
+        Try("sites", () => { os.SetSites(l.WindowsUser, rules); (l.SitesKey, l.SitesRetry) = (rules?.Key, default); });
+    }
+
+    string? _siteProblem;
+    void CollectSites(DateTimeOffset now)
+    {
+        if (os.SiteProblem != _siteProblem && (_siteProblem = os.SiteProblem) is { } p) family.Audit("מערכת", "סינון האתרים לא פועל: " + p, now);
+        foreach (var h in os.TakeSites())
+        {
+            family.AddSite(h, now);
+            if (h.Reason is null) continue;
+            foreach (var l in _live.Values.Where(l => l.UserId == h.UserId)) { l.Blocked.RemoveAll(b => b.Site.Site == h.Site); l.Blocked.Insert(0, (new(h.Site, h.Reason), now)); }
+        }
+        foreach (var l in _live.Values) l.Blocked.RemoveAll(b => now - b.At > TimeSpan.FromMinutes(10) || now < b.At);
+    }
+
+    public NetworkInfo? Network => os.Network;
+    public string? SiteProblem => os.SiteProblem;
 
     /// <summary>המסך חייב לפעול. נסגר? מפעילים שוב. לא עולה, ואף אחד לא מחובר? מחזירים למסך של Windows.</summary>
     void KeepUi(Session s, Live l, DateTimeOffset now)
@@ -232,6 +264,9 @@ public class Guard(Family family, IPlatform os, Action saveConfig, Action saveSt
             case "view": if (AppsWanted.CurrentCount == 0) AppsWanted.Release(); break;
             case "grant": family.Grant(r.UserId ?? me?.Id ?? "", r.Kind, r.Value ?? "", r.Minutes, now); break;
             case "deny": family.State.Requests.RemoveAll(q => q.Id == r.Value); break;
+            case "allowsite": family.KeepSite(r.UserId ?? "", r.Value ?? "", true, now); break;
+            case "blocksite": family.KeepSite(r.UserId ?? "", r.Value ?? "", false, now); break;
+            case "network": family.MarkNetwork(r.UserId, r.Text, r.Value, r.On, now); break;
             case "pause": family.SetOverride(family.State.Pauses, r.UserId ?? "*", r.Minutes, "השהיית חסימות", now); break;
             case "lock": family.SetOverride(family.State.Locks, r.UserId ?? "*", r.Minutes, "נעילה", now); break;
             case "nonet": family.SetOverride(family.State.NoInternet, r.UserId ?? "*", r.Minutes, "ניתוק אינטרנט", now); break;
@@ -302,6 +337,7 @@ public class Guard(Family family, IPlatform os, Action saveConfig, Action saveSt
         me = Active(live, me)!;
         var d = family.Evaluate(me, now);
         (st.Managed, st.Theme, st.MinutesLeft, st.Paused, st.Internet) = (me.Role != Role.Parent, me.Theme, d.MinutesLeft, d.Paused, d.Internet);
+        st.SitesOnly = d.SitesOnly; st.BlockedSites = live.Blocked.Take(8).Select(b => b.Site).ToList();
         st.Limited = d.Limited ? family.TimeUpText(me) : null;
         if (me is { HomeworkMode: true, Role: not Role.Parent } && d is { Paused: false, Limited: false }) st.Homework = "מצב שיעורי בית" + (me.HomeworkCounts ? "" : ". הזמן לא נספר");
         st.UsedToday = family.UsedToday(me, now);
@@ -312,7 +348,7 @@ public class Guard(Family family, IPlatform os, Action saveConfig, Action saveSt
     ParentView ViewOf(bool admin) => Json.From<ParentView>(Json.To(new ParentView
     {
         Users = family.Config.Users, WarnMinutes = family.Config.WarnMinutes, State = family.State,
-        SignOutOnAway = family.Config.SignOutOnAway, City = family.Config.City, WithPassword = family.Config.UserHashes.Keys.ToList(), WindowsIsAdmin = admin, Cloud = Cloud?.Info
+        SignOutOnAway = family.Config.SignOutOnAway, City = family.Config.City, Networks = family.Config.Networks, Network = os.Network, SiteProblem = os.SiteProblem, WithPassword = family.Config.UserHashes.Keys.ToList(), WindowsIsAdmin = admin, Cloud = Cloud?.Info
     }));                                            // עותק, כדי שהשליחה לא תתנגש עם הניטור
 
     /// <summary>ההורים פתחו את ההגדרות: כדאי לסרוק שוב את התוכנות המותקנות.</summary>

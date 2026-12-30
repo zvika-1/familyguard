@@ -104,6 +104,8 @@ jobs:
         with: { dotnet-version: 10.0.x }
       - run: dotnet test tests/Core.Tests
       - run: dotnet run --project tests/App.Check -- shots
+      - name: Site lists
+        run: node lists/build.mjs lists/sites.bin
       - name: Publish
         shell: pwsh
         run: |

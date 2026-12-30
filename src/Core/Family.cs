@@ -93,16 +93,24 @@ public class Family(FamilyConfig config, FamilyState state)
         var u = ById(userId);
         CheckMinutes(minutes);
         if (kind == GrantKind.App && string.IsNullOrWhiteSpace(value)) throw new UserError("חסר שם תוכנה");
+        if (kind == GrantKind.Site) value = CheckSite(value);
         State.Grants.Add(new() { UserId = u.Id, Kind = kind, Value = value, Until = now.AddMinutes(minutes) });
-        State.Requests.RemoveAll(r => r.UserId == u.Id && r.Kind == kind && (kind != GrantKind.App || r.Value == value));
+        State.Requests.RemoveAll(r => r.UserId == u.Id && r.Kind == kind && (kind is not (GrantKind.App or GrantKind.Site) || r.Value == value));
         Audit(u.DisplayName, $"אושר: {KindName(kind)} {(kind == GrantKind.App ? AppName(value) : value)} ל-{minutes} דקות", now);
     }
 
     public void AddRequest(UserPolicy u, GrantKind kind, string value, string reason, DateTimeOffset now, int minutes = 0)
     {
+        var link = "";
+        if (kind == GrantKind.Site)
+        {
+            if (value.Contains('/') && Uri.TryCreate(value.Contains("://") ? value : "https://" + value, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" && uri.PathAndQuery.Length > 1) link = Cut(uri.AbsoluteUri, 500);
+            value = CheckSite(value);
+        }
         State.Requests.RemoveAll(r => r.UserId == u.Id && r.Kind == kind);   // בקשה אחת פתוחה מכל סוג
         State.Requests.Add(new()
         {
+            Link = link,
             UserId = u.Id, UserName = u.DisplayName, Kind = kind, At = now, Minutes = minutes is > 0 and <= 1440 ? minutes : 0,
             Value = Cut(value, 100), Reason = Cut(reason, 300)
         });
@@ -120,6 +128,41 @@ public class Family(FamilyConfig config, FamilyState state)
         Audit(name, minutes > 0 ? $"{what} ל-{minutes} דקות" : $"{what}: בוטל", now);
     }
 
+    static string CheckSite(string s) => Topics.Clean(s) ?? throw new UserError($"\"{Cut(s, 60)}\" לא נראה כמו כתובת של אתר. דוגמה: example.com");
+    static List<string> CheckSites(List<string> l) => l.Where(s => !string.IsNullOrWhiteSpace(s)).Select(CheckSite).Distinct().Take(500).ToList();
+
+    /// <summary>לתמיד: האתר נכנס לרשימת המותרים או החסומים של הילד.</summary>
+    public void KeepSite(string userId, string site, bool allow, DateTimeOffset now)
+    {
+        var u = ById(userId); site = CheckSite(site);
+        var (to, from) = allow ? (u.AllowedSites, u.BlockedSites) : (u.BlockedSites, u.AllowedSites);
+        from.Remove(site); if (!to.Contains(site)) to.Add(site);
+        if (u.Sites == SiteMode.Off) u.Sites = SiteMode.Filter;
+        State.Requests.RemoveAll(r => r.UserId == u.Id && r.Kind == GrantKind.Site && r.Value == site);
+        Audit(u.DisplayName, $"אתר {(allow ? "אושר" : "נחסם")} לתמיד: {site}", now);
+    }
+
+    public void MarkNetwork(string? id, string? name, string? provider, bool filterToo, DateTimeOffset now)
+    {
+        if (string.IsNullOrWhiteSpace(id)) throw new UserError("המחשב לא מחובר עכשיו לרשת");
+        Config.Networks.RemoveAll(n => n.Id == id);
+        if (provider is null) return;                   // חזרה לזיהוי אוטומטי
+        if (provider != "" && Providers.All.All(p => p.Id != provider)) throw new UserError("סוג סינון לא מוכר");
+        Config.Networks.Add(new() { Id = id, Name = Cut(name ?? "", 60), Provider = provider, FilterToo = filterToo });
+        Audit("הורים", $"הרשת {name} סומנה: {(provider == "" ? "בלי סינון" : Providers.Name(provider))}", now);
+    }
+
+    /// <summary>הרשת כבר מסוננת, ולכן לא בודקים שוב את מה שהספק חוסם ממילא.</summary>
+    public bool Filtered(NetworkInfo? n) => n is not null && (Config.Networks.FirstOrDefault(m => m.Id == n.Id) is { } mark ? mark.Provider != "" && !mark.FilterToo : n.Detected != "");
+
+    public void AddSite(SiteHit h, DateTimeOffset now)
+    {
+        if (Config.Users.FirstOrDefault(u => u.Id == h.UserId) is not { } u) return;
+        var d = Today(u, now);
+        if (h.Reason is null) { if (d.Sites.Count < 300 || d.Sites.ContainsKey(h.Site)) d.Sites[h.Site] = d.Sites.GetValueOrDefault(h.Site) + 1; }
+        else if (d.Blocked.Count < 300 || d.Blocked.ContainsKey(h.Site)) d.Blocked[h.Site] = h.Reason;
+    }
+
     static void CheckMinutes(int m) { if (m is < 1 or > 7 * 1440) throw new UserError("מספר הדקות לא תקין"); }
 
     /// <summary>password=null משאיר את הסיסמה הקיימת.</summary>
@@ -132,6 +175,8 @@ public class Family(FamilyConfig config, FamilyState state)
         foreach (var r in u.Hours.Values.SelectMany(x => x))
             if (r.Start < 0 || r.End > 1440 || r.Start >= r.End) throw new UserError("טווח שעות לא תקין");
         if (u.ShabbatBefore is < 0 or > 1440 || u.ShabbatAfter is < 0 or > 1440) throw new UserError("זמני שבת: צריך מספר דקות בין 0 ל-1440");
+        (u.BlockedSites, u.AllowedSites) = (CheckSites(u.BlockedSites), CheckSites(u.AllowedSites));
+        if (u.Sites == SiteMode.Only && u.AllowedSites.Count == 0) throw new UserError("אתרים: צריך לכתוב לפחות אתר אחד ברשימת המותרים");
         if (string.IsNullOrEmpty(password)) password = null;
         if (password is { Length: < 4 }) throw new UserError("הסיסמה צריכה לפחות 4 תווים");
         int i = Config.Users.FindIndex(o => o.Id == u.Id);
@@ -201,7 +246,7 @@ public class Family(FamilyConfig config, FamilyState state)
     }
 
     public static string KindName(GrantKind k) => k switch
-    { GrantKind.Time => "תוספת זמן", GrantKind.App => "תוכנה", _ => "אינטרנט" };
+    { GrantKind.Time => "תוספת זמן", GrantKind.App => "תוכנה", GrantKind.Site => "אתר", _ => "אינטרנט" };
     /// <summary>מה הילד רואה כשנגמר הזמן והוא נשאר מחובר.</summary>
     public string TimeUpText(UserPolicy u)
     {

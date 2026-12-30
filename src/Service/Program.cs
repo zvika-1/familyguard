@@ -60,7 +60,8 @@ namespace FamilyGuard.Service
                 FamilyState state;
                 try { state = ss.Load(); }
                 catch (InvalidDataException e) { Log(e.Message); state = new(); }     // רק מוני זמן; ההגדרות נשמרות בנפרד
-                var guard = new Guard(new Family(config, state), new WindowsPlatform(Log), () => cs.Save(config), () => ss.Save(state), Log);
+                var os = new WindowsPlatform(Log);
+                var guard = new Guard(new Family(config, state), os, () => cs.Save(config), () => ss.Save(state), Log);
                 try { WindowsPlatform.UndoAll(offlineToo: false); } catch (Exception e) { Log("ניקוי: " + e); }    // שאריות מהפעלה קודמת
                 // בלי זה ילד יכול להגן על תהליך שלו מפני סגירה
                 try { System.Diagnostics.Process.EnterDebugMode(); } catch (Exception e) { Log("הרשאת סגירה: " + e.Message); }
@@ -73,6 +74,7 @@ namespace FamilyGuard.Service
                 guard.Cloud = new CloudSync(guard, CloudConfig.Load(Path.Combine(AppContext.BaseDirectory, "cloud-config.json")), linked, link.Save, Log);
                 var cloud = guard.Cloud.Run(stop);
 
+                var net = os.WatchNetwork(stop);
                 var apps = ScanApps(guard, stop);
                 var pipes = Enumerable.Range(0, 8).Select(i => Serve(guard, i == 0, stop)).ToArray();
                 try { Native.WatchDisplay(on => { Log(on ? "המסך דלוק" : "המסך כבוי"); Task.Run(() => guard.DisplayChanged(on, DateTimeOffset.UtcNow)); }); }
@@ -90,7 +92,9 @@ namespace FamilyGuard.Service
                     try { await Task.Delay(Interval, stop); } catch (OperationCanceledException) { }
                 }
                 guard.SaveNow();
-                await Task.WhenAll([.. pipes, cloud, apps]);
+                // בלי השירות אין מי שיענה, ולכן מחזירים את Windows למצב הרגיל. חסימת האינטרנט של הילד נשארת
+                try { SiteGuard.UndoAll(); } catch (Exception e) { Log("ניקוי: " + e); }
+                await Task.WhenAll([.. pipes, cloud, apps, net]);
             }
             catch (Exception e) { Log("תקלה חמורה: " + e); Environment.Exit(1); }      // Windows יפעיל מחדש
         }

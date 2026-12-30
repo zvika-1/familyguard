@@ -15,7 +15,7 @@ public class WidgetWindow : BaseWindow
 {
     public class Place { public int X { get; set; } public int Y { get; set; } public bool Placed { get; set; } public bool Pinned { get; set; } = true; public bool Small { get; set; } }
 
-    readonly Controller _c; readonly string _file; bool _asking, _allowClose, _ready;
+    readonly Controller _c; readonly string _file; bool _asking, _allowClose, _ready; Status? _st;
     readonly TextBlock _left = Text("", "Accent", "TitleSize", true), _label = Muted(""), _used = Text("", "Text", "SmallSize"), _limited = Text("", "Danger", "SmallSize", true), _pending = Text("הבקשה נשלחה וממתינה להורים", "Accent", "SmallSize");
     readonly ProgressBar _bar = new ProgressBar { Minimum = 0, Height = 6, MinWidth = 0 }.Res(ForegroundProperty, "Accent");
     readonly StackPanel _details, _form; readonly HomeworkSwitch _hw; readonly Button _pin, _fold, _ask;
@@ -36,7 +36,7 @@ public class WidgetWindow : BaseWindow
 
         _pin = Tool(() => { State.Pinned = !State.Pinned; Apply(); });
         _fold = Tool(() => { State.Small = !State.Small; _asking = false; Apply(); });
-        _ask = Button("בקשה מההורים", () => { _asking = !_asking; Apply(); }, Look.Primary); _ask.HorizontalAlignment = HorizontalAlignment.Stretch; _ask.HorizontalContentAlignment = HorizontalAlignment.Center;
+        _ask = Button("בקשה מההורים", () => { _asking = !_asking; if (_asking) { _form.Children.Clear(); _form.Children.AddRange(RequestForm(c, 220, () => { _asking = false; Apply(); }, _st)); } Apply(); }, Look.Primary); _ask.HorizontalAlignment = HorizontalAlignment.Stretch; _ask.HorizontalContentAlignment = HorizontalAlignment.Center;
         var head = new DockPanel { Background = Brushes.Transparent, Cursor = new(StandardCursorType.SizeAll) };       // גוררים מכאן
         var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { _pin, _fold } };
         DockPanel.SetDock(tools, Dock.Right);           // בכיוון עברית: הקצה השמאלי
@@ -44,7 +44,7 @@ public class WidgetWindow : BaseWindow
         head.Children.Add(tools); head.Children.Add(time);
         head.PointerPressed += (_, e) => { if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) BeginMoveDrag(e); };
 
-        _form = Col(RequestForm(c, 220, () => { _asking = false; Apply(); }));
+        _form = Col();
         _hw = new(c);
         _details = Col(_bar, _used, _limited, _hw.View, _pending, _ask, _form, ExitButtons(c)); _details.Spacing = 6; _details.Width = 236;
         var card = Card(head, _details); card.Padding = new(12, 8); card.Res(Border.BorderBrushProperty, "Accent"); card.BorderThickness = new(2);
@@ -74,9 +74,10 @@ public class WidgetWindow : BaseWindow
 
     public void OnStatus(Status st)
     {
+        _st = st;
         bool free = st.Paused || st.MinutesLeft is null;
         _left.Text = free ? "∞" : Clock(st.MinutesLeft!.Value); _label.Text = free ? "בלי הגבלה" : "נשאר";
-        _used.Text = $"היום השתמשת {Clock(st.UsedToday)}" + (st.Internet ? "" : " · האינטרנט חסום");
+        _used.Text = $"היום השתמשת {Clock(st.UsedToday)}" + (st.Internet ? "" : st.SitesOnly ? " · האינטרנט חסום, חוץ מאתר שאושר" : " · האינטרנט חסום");
         _bar.IsVisible = !free; _bar.Maximum = Math.Max(1, st.UsedToday + (st.MinutesLeft ?? 0)); _bar.Value = st.UsedToday;
         _limited.Text = st.Limited; _limited.IsVisible = st.Limited is not null;
         _pending.IsVisible = st.RequestPending; _hw.OnStatus(st);

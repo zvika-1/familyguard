@@ -43,6 +43,8 @@ public static class Ui
     public static TextBox Input(string hint, double width = 220, bool password = false, string text = "") =>
         new() { Watermark = hint, Width = width, Text = text, PasswordChar = password ? '•' : '\0', HorizontalAlignment = HorizontalAlignment.Left };
     public static Control Field(string label, Control c) { var p = Col(Text(label, size: "SmallSize", bold: true), c); p.Spacing = 4; return p; }
+    /// <summary>רשימת אתרים, אחד בכל שורה.</summary>
+    public static TextBox SiteBox(IEnumerable<string> sites) => new() { Watermark = "example.com", Text = string.Join("\n", sites), AcceptsReturn = true, FlowDirection = FlowDirection.LeftToRight, Width = 380, MinHeight = 90, MaxHeight = 220, HorizontalAlignment = HorizontalAlignment.Left };
     public static CheckBox Check(string s, bool on) => new() { Content = Text(s), IsChecked = on };
 
     public static Border CodeCard(string code, Func<Task> next)
@@ -89,18 +91,21 @@ public static class Ui
     }
 
     /// <summary>טופס הבקשה של הילד. משותף למסך הראשי ולריבוע הקטן.</summary>
-    public static Control[] RequestForm(Controller c, double width, Action sent)
+    public static Control[] RequestForm(Controller c, double width, Action sent, Status? st = null)
     {
+        // אתרים שנחסמו בדקות האחרונות: לחיצה ממלאת את הבקשה
+        var recent = new WrapPanel { MaxWidth = width, IsVisible = false };
         var kind = new ComboBox { ItemsSource = new[] { "עוד זמן מחשב", "אתר", "תוכנה", "אינטרנט" }, SelectedIndex = 0, Width = width };
         var mins = new ComboBox { ItemsSource = new[] { "15 דקות", "30 דקות", "שעה" }, SelectedIndex = 1, Width = width };
         var what = Input("", width); what.FlowDirection = FlowDirection.LeftToRight; what.IsVisible = false;
-        kind.SelectionChanged += (_, _) => { what.IsVisible = kind.SelectedIndex is 1 or 2; what.Watermark = kind.SelectedIndex == 1 ? "www.example.com" : "game.exe"; };
+        foreach (var b in st?.BlockedSites ?? []) { var x = Button(b.Site, () => what.Text = b.Site); x.Margin = new(0, 2, 6, 2); ToolTip.SetTip(x, b.Reason); recent.Children.Add(x); }
+        kind.SelectionChanged += (_, _) => { recent.IsVisible = kind.SelectedIndex == 1 && recent.Children.Count > 0; what.IsVisible = kind.SelectedIndex is 1 or 2; what.Watermark = kind.SelectedIndex == 1 ? "www.example.com" : "game.exe"; };
         var why = Input("למה צריך? (לא חובה)", width); var err = Text("", "Danger", "SmallSize"); err.MaxWidth = width;
-        return [kind, what, mins, why, err, Button("שליחת בקשה", async () =>
+        return [kind, recent, what, mins, why, err, Button("שליחת בקשה", async () =>
         {
             if (what.IsVisible && string.IsNullOrWhiteSpace(what.Text)) { err.Text = kind.SelectedIndex == 1 ? "צריך לכתוב איזה אתר" : "צריך לכתוב איזו תוכנה"; return; }
             var r = await c.Client.Send(new() { Cmd = "request", Text = why.Text, Minutes = new[] { 15, 30, 60 }[mins.SelectedIndex], Value = what.IsVisible ? what.Text!.Trim() : "",
-                Kind = kind.SelectedIndex switch { 0 => GrantKind.Time, 2 => GrantKind.App, _ => GrantKind.Internet } });
+                Kind = kind.SelectedIndex switch { 0 => GrantKind.Time, 1 => GrantKind.Site, 2 => GrantKind.App, _ => GrantKind.Internet } });
             err.Text = r.Error; if (!r.Ok) return;
             why.Text = what.Text = ""; sent(); await c.Poll();
         }, Look.Primary)];

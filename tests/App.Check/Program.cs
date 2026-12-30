@@ -93,6 +93,9 @@ Shot(p, "7-user");
 var hb = All<TextBox>(p).First(x => (x.Watermark ?? "").StartsWith("09:00"));
 hb.Text = "18-15"; Click(p, "שמירה"); Expect(Has(p, "שעת הסיום"), "שעות שגויות נדחות");
 hb.Text = "9-19";
+Choose("חסימה לפי נושאים ורשימות"); CheckBox Tick(string s) => All<CheckBox>(p).First(x => x.IsEffectivelyVisible && x.Content is TextBlock t && t.Text == s);
+Expect(Tick("הימורים").IsChecked == true && Tick("משחקים").IsChecked == false, "הדלקה ראשונה מסמנת את המומלצים"); Tick("משחקים").IsChecked = true; var lists = All<TextBox>(p).Where(x => x.AcceptsReturn && x.IsEffectivelyVisible).ToList(); lists[0].Text = "chess.com\nhttps://www.poki.com/he"; lists[1].Text = "bla"; Click(p, "שמירה"); Expect(Has(p, "לא נראה כמו כתובת"), "אתר שגוי נדחה"); p.Height = 2300; Shot(p, "7-sites"); p.Height = 1500;
+lists = All<TextBox>(p).Where(x => x.AcceptsReturn && x.IsEffectivelyVisible).ToList(); lists[1].Text = "bad.com";
 void Choose(string option) { var x = All<ComboBox>(p).First(b => b.ItemsSource!.Cast<string>().Contains(option)); x.SelectedIndex = x.ItemsSource!.Cast<string>().ToList().IndexOf(option); Pump(); }
 Choose("גם יומי וגם שבועי"); Choose("ימי חול, שישי, שבת"); Choose("נשארים מחוברים, עם הגבלות"); Choose("רק התוכנות שברשימה (רשימה לבנה)");
 Shot(p, "7-user-groups");
@@ -102,8 +105,14 @@ void Pick2(AppPicker l, string name) { if (l.GetVisualDescendants().OfType<Check
 Click(p, "שמירה"); Expect(Has(p, "לפחות תוכנה אחת"), "רשימה ריקה נדחית"); Pick2(List(0), "וורד (Word)"); Pick2(List(0), "מחשבון"); Shot(p, "7-picker"); Press(List(0), "סגירת הרשימה"); Pick2(List(1), "Super Game"); Press(List(1), "סגירת הרשימה");
 All<CheckBox>(p).First(x => x.Content is TextBlock t && t.Text!.Contains("לפני כניסת שבת")).IsChecked = true; All<CheckBox>(p).First(x => x.Content is TextBlock t && t.Text!.Contains("הזמן נספר")).IsChecked = false;
 p.Height = 700; Pump(); var bar = All<Button>(p).First(b => b.Content is "שמירה"); Expect(bar.TranslatePoint(new(0, bar.Bounds.Height), p) is { Y: > 500 and <= 700 }, "כפתור השמירה צף למטה"); Shot(p, "7-savebar"); p.Height = 2300; Pump(); Shot(p, "7-user-full"); p.Height = 1500; Click(p, "שמירה");
-var sv = c.ByName("דן"); Expect(sv.TimeUp == TimeUp.Limit && sv.TimeUpList.SequenceEqual(["winword.exe", "calculatorapp.exe"]) && sv.Apps.Any(a => a.Exe == "game.exe") && sv.Apps.First(a => a.Exe == "roblox.exe").DailyMinutes == 45 && sv is { ShabbatBefore: 30, ShabbatAfter: null, HomeworkCounts: false } && sv.WeeklyMinutes == 720 && sv.DailyMinutes.Count >= 6, "זמן וסיום נשמרו");
+var sv = c.ByName("דן"); Expect(sv.TimeUp == TimeUp.Limit && sv.TimeUpList.SequenceEqual(["winword.exe", "calculatorapp.exe"]) && sv.Apps.Any(a => a.Exe == "game.exe") && sv.Apps.First(a => a.Exe == "roblox.exe").DailyMinutes == 45 && sv is { ShabbatBefore: 30, ShabbatAfter: null, HomeworkCounts: false } && sv.Sites == SiteMode.Filter && sv.BlockedTopics.Contains("games") && sv.AllowedSites.SequenceEqual(["chess.com", "poki.com"]) && sv.BlockedSites.SequenceEqual(["bad.com"]) && sv.WeeklyMinutes == 720 && sv.DailyMinutes.Count >= 6, "זמן וסיום נשמרו");
 Expect(c.ByName("דן").Hours[4][0] == new TimeRange(540, 1140), "שעות נשמרו");
+
+// אתרים בדוח, ורשת עם נטפרי
+c.Family.AddSite(new(sv.Id, "ynet.co.il", null), DateTimeOffset.Now); c.Family.AddSite(new(sv.Id, "roblox.com", "משחקים"), DateTimeOffset.Now); Click(p, "דוחות"); Click(p, "רענון"); Shot(p, "6-reports-sites");
+Expect(Has(p, "ynet.co.il") && Has(p, "roblox.com"), "אתרים בדוח"); Click(p, "לאשר לתמיד"); Expect(c.ByName("דן").AllowedSites.Contains("roblox.com") && Has(p, "מותר מעכשיו"), "אישור מהדוח");
+c.Family.AddRequest(c.ByName("דן"), GrantKind.Site, "https://www.coolgame.io/play?x=1", "", DateTimeOffset.Now); c.Problem = "יציאה 53 תפוסה"; Click(p, "המשפחה"); Click(p, "רענון"); Shot(p, "4-site-request"); Expect(Has(p, "יציאה 53") && Has(p, "coolgame.io"), "בקשת אתר ותקלת סינון מוצגות"); Click(p, "לתמיד"); Expect(c.ByName("דן").AllowedSites.Contains("coolgame.io") && c.Family.State.Requests.All(r => r.Kind != GrantKind.Site), "אתר אושר לתמיד"); c.Problem = null;
+c.Net = new("home1", "הרשת בבית", "rimon"); Click(p, "הגדרות"); Click(p, "רענון"); Choose("נטפרי"); Expect(Has(p, "זוהה רימון") || All<ComboBox>(p).Any(b => b.ItemsSource!.Cast<string>().Any(s => s.Contains("זוהה רימון"))), "זיהוי רימון מוצג"); Shot(p, "5-network"); Click(p, "שמירת הסימון"); Expect(c.Family.Config.Networks.Single() is { Id: "home1", Provider: "netfree", FilterToo: false }, "רשת סומנה כנטפרי");
 
 // עדכון: אין חדש, קובץ פגום, וקובץ תקין
 Click(p, "הגדרות"); var exe = new byte[] { 1, 2, 3 }; string ver = "0.0.1", sha = "00"; string? opened = null;
@@ -122,11 +131,15 @@ int offs = 0; ShutDownTest(() => offs++); Click(wd, "כיבוי המחשב"); Ex
 Click(wd, "יציאה"); Expect(S().NeedsLogin, "ריבוע: יציאה מהמשתמש"); _ = c.Send(new() { Cmd = "login", UserId = c.ByName("דן").Id, Password = "1234" });
 Click(wd, "בקשה מההורים"); var kc = All<ComboBox>(wd).First(); kc.SelectedIndex = 1; Pump(); Click(wd, "שליחת בקשה"); Expect(Has(wd, "איזה אתר"), "ריבוע: אתר חובה");
 All<TextBox>(wd).First(x => x.Watermark == "www.example.com").Text = "wikipedia.org"; Shot(wd, "10-widget-request"); Click(wd, "שליחת בקשה");
-Expect(c.Family.State.Requests.Single() is { Kind: GrantKind.Internet, Value: "wikipedia.org", Minutes: 30 }, "ריבוע: בקשת אתר נשלחה");
+Expect(c.Family.State.Requests.Single() is { Kind: GrantKind.Site, Value: "wikipedia.org", Minutes: 30 }, "ריבוע: בקשת אתר נשלחה");
 Click(wd, "נעוץ"); Expect(!wd.Topmost, "ריבוע: שחרור נעיצה"); Click(wd, "−"); Expect(!Has(wd, "היום השתמשת"), "ריבוע: הקטנה"); Shot(wd, "10-widget-small");
 wd.Close(); Expect(wd.IsVisible, "ריבוע: לא נסגר"); wd.Release(); wd = Widget(); Expect(wd.State is { Small: true, Pinned: false }, "ריבוע: זוכר את המצב"); wd.Release();
 var dn = c.ByName("דן"); dn.TimeUp = TimeUp.Limit; dn.TimeUpApps = TimeUpApps.Only; dn.TimeUpList = ["winword.exe"]; for (int d = 0; d < 7; d++) dn.DailyMinutes[d] = 10;
 Expect(S() is { NeedsLogin: false, Internet: false } && S().Limited!.Contains("וורד"), "אחרי הזמן נשארים עם הגבלות"); dir2 += "b"; wd = Widget(); Shot(wd, "10-widget-timeup"); wd.Release();
+
+// אתר שנחסם: מודיעים רק כשהוא זה שבחלון, והבקשה נשלחת בלחיצה
+Status Hit() => new() { BlockedSites = [new("roblox.com", "משחקים")] }; Controller.FrontTitle = () => "חדשות - Chrome"; Expect(k.BlockedSite(Hit()) is null, "חסימה ברקע: בלי הודעה");
+c.Family.State.Requests.Clear(); Controller.FrontTitle = () => "www.roblox.com - Google Chrome"; var bt = k.BlockedSite(Hit())!; Shot(bt, "9-blocked"); Click(bt, "נחסם בטעות?"); Expect(Has(bt, "הבקשה נשלחה") && c.Family.State.Requests.Single() is { Kind: GrantKind.Site, Value: "roblox.com" }, "בקשה מהודעת החסימה"); Expect(k.BlockedSite(Hit()) is null, "לא מודיעים שוב ושוב"); bt.Close();
 
 var to = new ToastWindow("נשארו 5 דקות. כדאי לשמור את העבודה"); to.Show(); Shot(to, "9-toast");
 Environment.Exit(Environment.ExitCode);

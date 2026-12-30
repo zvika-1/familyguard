@@ -86,8 +86,8 @@ public class MainWindow : BaseWindow
 
         Set(Col(Title($"{Themes.Current.Icon}שלום {first.DisplayName}"),
             Card(big, sub, limited, bar, net, hw.View, ExitButtons(_c)),
-            Card([Text("בקשה מההורים", bold: true), pending, .. RequestForm(_c, 280, () => { })]),
-            Muted("ההורים רואים כמה זמן השתמשת, אילו תוכנות הפעלת ומה נחסם."),
+            Card([Text("בקשה מההורים", bold: true), pending, .. RequestForm(_c, 280, () => { }, first)]),
+            Muted("ההורים רואים כמה זמן השתמשת, אילו תוכנות הפעלת, לאילו אתרים נכנסת ומה נחסם."),
             Button("כניסת הורים", ShowLogin)));
 
         _refresh = st =>
@@ -96,7 +96,7 @@ public class MainWindow : BaseWindow
             sub.Text = st.Paused ? "ההגבלות מושהות כרגע" : st.MinutesLeft is null ? "בלי הגבלת זמן כרגע" : st.MinutesLeft >= 60 ? "שעות נשארו" : "דקות נשארו";
             bar.IsVisible = st.MinutesLeft is not null;
             bar.Maximum = Math.Max(1, st.UsedToday + (st.MinutesLeft ?? 0)); bar.Value = st.UsedToday;
-            net.Text = $"היום השתמשת {Dur(st.UsedToday)}. " + (st.Internet ? "האינטרנט פתוח." : "האינטרנט חסום.");
+            net.Text = $"היום השתמשת {Dur(st.UsedToday)}. " + (st.Internet ? "האינטרנט פתוח." : st.SitesOnly ? "האינטרנט חסום, חוץ מאתר שההורים אישרו." : "האינטרנט חסום.");
             pending.IsVisible = st.RequestPending; hw.OnStatus(st);
             limited.Text = st.Limited; limited.IsVisible = st.Limited is not null;
         };
@@ -145,11 +145,18 @@ public class MainWindow : BaseWindow
 
 public class ToastWindow : BaseWindow
 {
-    public ToastWindow(string text)
+    /// <param name="ask">כפתור נוסף, למשל בקשה לפתוח אתר. מחזיר מה קרה.</param>
+    public ToastWindow(string text, string? askText = null, Func<Task<string>>? ask = null)
     {
         Topmost = true; ShowInTaskbar = false; ShowActivated = false; SystemDecorations = SystemDecorations.None;
         SizeToContent = SizeToContent.WidthAndHeight; MaxWidth = 420;
         var b = Card(Text("Family Guard", "Muted", "SmallSize"), Text(text, bold: true), Button("הבנתי", Close));
+        if (ask is not null)
+        {
+            var col = (StackPanel)b.Child!; Button go = null!;
+            go = Button(askText!, async () => { var done = await ask(); col.Children.Remove(go); col.Children.Insert(2, Text(done, "Accent")); }, Look.Primary);
+            col.Children.Insert(2, go);
+        }
         b.Res(Border.BorderBrushProperty, "Accent"); b.BorderThickness = new(3);
         Content = b;
         Opened += (_, _) =>

@@ -13,6 +13,11 @@ public class GuardTests
         public void ShowMessage(int s, string t) => Msg.Add(t);
         public void SetInternetBlocked(string u, bool b) => Net[u] = b;
         public void SetTaskManagerBlocked(string u, bool b) => Task[u] = b;
+        public Dictionary<string, SiteRules?> Sites = []; public List<SiteHit> Hits = []; public bool SitesFail;
+        public void SetSites(string u, SiteRules? r) { if (SitesFail) throw new IOException("port"); Sites[u] = r; }
+        public string? SiteProblem { get; set; }
+        public IReadOnlyList<SiteHit> TakeSites() { var h = Hits; Hits = []; return h; }
+        public NetworkInfo? Network { get; set; }
         public void StartUi(int s) => Started.Add(s);
         public void CreateFamilyAccount(string n) => Created.Add(n);
     }
@@ -204,5 +209,51 @@ public class GuardTests
         Send(new() { Cmd = "logout" }); Assert.True(Login("dan", "1111").Ok);
         Send(new() { Cmd = "request", Minutes = 30 }); Assert.Equal(30, f.State.Requests[0].Minutes);
         Send(new() { Cmd = "grant", UserId = "dan", Minutes = 15, Password = "secret1" }); Run(10); Assert.Null(Poll().Limited); Assert.False(os.Net["Family"]);
+    }
+
+    // ---------- אתרים ----------
+
+    [Fact] public void Sites_RulesFollowWhoIsSignedIn()
+    {
+        dan.WithSites(); os.Network = new("n1", "הבית", ""); Run(5); Assert.Null(os.Sites.GetValueOrDefault("Family"));
+        Login("dan", "1111"); Assert.NotNull(os.Sites["Family"]!.Block("pornhub.com", null)); Assert.False(os.Net["Family"]);
+        // רשת מסומנת: הספק מטפל בזה. סימון "אין סינון" גובר על הזיהוי
+        Response Mark(string? provider, bool too = false) => Send(new() { Cmd = "network", Password = "secret1", UserId = "n1", Text = "הבית", Value = provider, On = too });
+        Assert.True(Mark("netfree").Ok); Run(5); Assert.Null(os.Sites["Family"]!.Block("pornhub.com", null)); Mark("rimon", true); Run(5); Assert.NotNull(os.Sites["Family"]!.Block("pornhub.com", null));
+        os.Network = os.Network with { Detected = "netfree" }; Mark(""); Run(5); Assert.NotNull(os.Sites["Family"]!.Block("pornhub.com", null)); Mark(null); Run(5); Assert.Null(os.Sites["Family"]!.Block("pornhub.com", null)); Assert.False(Mark("zzz").Ok);
+        os.Network = new("cafe", "בית קפה", ""); Run(5); Assert.NotNull(os.Sites["Family"]!.Block("pornhub.com", null));
+        Send(new() { Cmd = "logout" }); Run(5); Assert.Null(os.Sites["Family"]); Login("parent", "secret1"); Run(5); Assert.Null(os.Sites["Family"]);
+    }
+
+    [Fact] public void Sites_RequestOneSite_ApproveForTimeOrForever()
+    {
+        dan.WithSites(); dan.BlockedTopics.Add("games"); Login("dan", "1111"); Run(5);
+        os.Hits = [new("dan", "roblox.com", "משחקים"), new("dan", "ynet.co.il", null)]; Run(5);
+        Assert.Equal("roblox.com", Poll().BlockedSites.Single().Site); var day = f.State.Usage["dan"].Values.Single(); Assert.Equal("משחקים", day.Blocked["roblox.com"]); Assert.Equal(1, day.Sites["ynet.co.il"]);
+        Assert.False(Send(new() { Cmd = "request", Kind = GrantKind.Site, Value = "bla" }).Ok);
+        Assert.True(Send(new() { Cmd = "request", Kind = GrantKind.Site, Value = "https://www.roblox.com/games/5?x=1" }).Ok); var q = f.State.Requests.Single(); Assert.Equal(("roblox.com", "https://www.roblox.com/games/5?x=1"), (q.Value, q.Link));
+        Send(new() { Cmd = "request", Kind = GrantKind.Site, Value = "javascript://roblox.com/%0aalert(1)" }); Assert.Equal("", f.State.Requests.Single().Link);
+        Send(new() { Cmd = "grant", Password = "secret1", UserId = "dan", Kind = GrantKind.Site, Value = "roblox.com", Minutes = 1 }); Assert.Empty(f.State.Requests); Run(5);
+        Assert.Null(os.Sites["Family"]!.Block("roblox.com", null)); Assert.NotNull(os.Sites["Family"]!.Block("poki.com", null)); Run(70); Assert.NotNull(os.Sites["Family"]!.Block("roblox.com", null));
+        Send(new() { Cmd = "allowsite", Password = "secret1", UserId = "dan", Value = "roblox.com" }); Run(5); Assert.Null(os.Sites["Family"]!.Block("roblox.com", null));
+        Send(new() { Cmd = "blocksite", Password = "secret1", UserId = "dan", Value = "roblox.com" }); Run(5); Assert.NotNull(os.Sites["Family"]!.Block("roblox.com", null)); Assert.Empty(dan.AllowedSites);
+    }
+
+    [Fact] public void Sites_ApprovedSiteOpensAloneWhenInternetIsBlocked()
+    {
+        Login("noa", "2222"); Run(5); Assert.True(os.Net["Family"]);
+        Send(new() { Cmd = "grant", Password = "secret1", UserId = "noa", Kind = GrantKind.Site, Value = "wikipedia.org", Minutes = 1 }); Run(5);
+        Assert.False(os.Net["Family"]); Assert.Null(os.Sites["Family"]!.Block("he.wikipedia.org", null)); Assert.NotNull(os.Sites["Family"]!.Block("ynet.co.il", null)); Assert.True(Poll().SitesOnly);
+        os.SiteProblem = "x"; Run(5); Assert.True(os.Net["Family"]); os.SiteProblem = null; Run(5); Assert.False(os.Net["Family"]);
+        Send(new() { Cmd = "nonet", Password = "secret1", UserId = "noa", Minutes = 5 }); Run(5); Assert.True(os.Net["Family"]); Send(new() { Cmd = "nonet", Password = "secret1", UserId = "noa" }); Run(5); Assert.False(os.Net["Family"]);
+        Run(70); Assert.True(os.Net["Family"]); Assert.Null(os.Sites["Family"]);
+    }
+
+    [Fact] public void Sites_FilterThatCannotStart()
+    {
+        os.SitesFail = true; dan.WithSites(); Login("dan", "1111"); Run(5); Assert.False(os.Net["Family"]);
+        (dan.Sites, dan.AllowedSites) = (SiteMode.Only, ["wikipedia.org"]); Run(35); Assert.True(os.Net["Family"]);      // רשימה לבנה בלי סינון: סגור
+        os.SitesFail = false; Run(40); Assert.False(os.Net["Family"]); Assert.NotNull(os.Sites["Family"]);
+        dan.AllowedSites = []; Assert.False(Send(new() { Cmd = "saveuser", Password = "secret1", User = Json.From<UserPolicy>(Json.To(dan)) }).Ok);
     }
 }

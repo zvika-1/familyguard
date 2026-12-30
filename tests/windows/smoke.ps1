@@ -71,7 +71,7 @@ function Covered {
   (KidDo 'Add-Type -A System.Windows.Forms; Add-Type -Name U -Namespace W -MemberDefinition ''[DllImport("user32")] public static extern IntPtr WindowFromPoint(long p); [DllImport("user32")] public static extern int GetWindowThreadProcessId(IntPtr h, out int pid); [DllImport("user32")] public static extern bool SetProcessDPIAware(); [DllImport("user32")] public static extern IntPtr GetAncestor(IntPtr h, int f); [DllImport("user32")] public static extern IntPtr GetWindow(IntPtr h, int c); [DllImport("user32")] public static extern int GetWindowLong(IntPtr h, int i);''; [void][W.U]::SetProcessDPIAware(); $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $n = 0; $open = ""; foreach ($x in 3, [int]($b.Width/2), ($b.Width-4)) { foreach ($y in 3, [int]($b.Height/2), ($b.Height-4)) { $id = 0; [void][W.U]::GetWindowThreadProcessId([W.U]::WindowFromPoint(([long]$y -shl 32) -bor $x), [ref]$id); $who = (Get-Process -Id $id).ProcessName; if ($who -eq "FamilyGuard.App") { $n++ } else { $open += "$x,$y=$who " } } }; $id = 0; [void][W.U]::GetWindowThreadProcessId([W.U]::WindowFromPoint(([long]45 -shl 32) -bor ($b.Width - 100)), [ref]$id); $h = [W.U]::GetAncestor([W.U]::WindowFromPoint(([long]45 -shl 32) -bor ($b.Width - 100)), 2); @{ bar = [W.U]::GetWindow($h, 4) -eq [IntPtr]::Zero -and -not ([W.U]::GetWindowLong($h, -20) -band 0x80); widget = (Get-Process -Id $id).ProcessName -eq "FamilyGuard.App"; n = $n; open = $open; size = "$($b.Width)x$($b.Height)" }')
 }
 $cred = [pscredential]::new('fgfam', (ConvertTo-SecureString $pw -AsPlainText -Force))
-function KidWeb { (Start-Process "$env:SystemRoot\System32\curl.exe" '-s -m 10 --retry 2 --retry-all-errors -o NUL https://www.microsoft.com' -Credential $cred -WorkingDirectory C:\ -Wait -PassThru).ExitCode -eq 0 }
+function KidWeb($url = 'https://www.microsoft.com') { (Start-Process "$env:SystemRoot\System32\curl.exe" ('-s -m 10 --retry 2 --retry-all-errors -o NUL ' + $url) -Credential $cred -WorkingDirectory C:\ -Wait -PassThru).ExitCode -eq 0 }
 $sid = (Get-LocalUser fgfam).SID.Value
 function TaskMgrOff { (Get-ItemProperty "Registry::HKEY_USERS\$sid\Software\Microsoft\Windows\CurrentVersion\Policies\System" -ErrorAction SilentlyContinue).DisableTaskMgr -eq 1 }
 
@@ -133,6 +133,41 @@ Check ($names.Count -gt 5 -and [bool]$apps.'chrome.exe') 'installed programs lis
 KidDo 'Send @{ Cmd = "logout" }' | Out-Null; Check (KidDo 'Send @{ Cmd = "login"; UserId = "guest" }').Ok 'guest signs in without password'
 Check (-not (KidDo 'Send @{ Cmd = "view"; Password = "1111" }').Ok) 'child cannot open parent settings'
 
+# סינון אתרים: ילד עם נושאים, רשימה וחיפוש בטוח
+KidDo 'Send @{ Cmd = "logout" }' | Out-Null
+$nrpt = 'HKLM:\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig\*'
+function Filtering { [bool](Get-ItemProperty $nrpt -ErrorAction SilentlyContinue | Where-Object Comment -eq 'Family Guard') }
+Check (-not (Filtering)) 'no site filter for those who have none'
+$net = (Parent @{ Cmd = 'view' }).Parent.Network; "note: network $($net.Name) id=$($net.Id) detected='$($net.Detected)'"; Check ([bool]$net.Id -and -not $net.Detected) 'network recognised, no provider detected'
+$r = Parent @{ Cmd = 'saveuser'; User = @{ DisplayName = 'Dan'; Id = 'dan'; Sites = 'Filter'; BlockedTopics = @('adult', 'games'); BlockedSites = @('example.com') } }; Check ($r.Ok) "site rules saved $($r.Error)"
+Check (KidDo 'Send @{ Cmd = "login"; UserId = "dan"; Password = "1111" }').Ok 'child with site rules signs in'; Start-Sleep 8
+Check (Filtering) 'filter is on'; $p = (Parent @{ Cmd = 'view' }).Parent.SiteProblem; Check (-not $p) "Windows sends every question to the filter $p"
+Check (KidWeb) 'ordinary site opens'; Check (KidWeb 'https://example.org') 'another ordinary site opens'
+Check (-not (KidWeb 'https://example.com')) 'site from the list is blocked'; Check (-not (KidWeb 'https://poki.com')) 'site by topic is blocked'; Check (-not (KidWeb 'https://www.pornhub.com')) 'adult site is blocked'
+$d = KidDo '$ErrorActionPreference = "SilentlyContinue"; $g = @((Resolve-DnsName www.google.com -Type A).IPAddress); $f = @((Resolve-DnsName forcesafesearch.google.com -Type A).IPAddress); $y = @((Resolve-DnsName www.youtube.com -Type A).IPAddress); $z = @((Resolve-DnsName restrict.youtube.com -Type A).IPAddress); @{ safe = [bool]($g | Where-Object { $_ -in $f }); tube = [bool]($y | Where-Object { $_ -in $z }); other = [bool](Resolve-DnsName example.com -Server 8.8.8.8 -Type A -DnsOnly -QuickTimeout); tcp = [bool](Resolve-DnsName example.com -Server 9.9.9.9 -Type A -TcpOnly -QuickTimeout) }'
+Check ($d.safe) 'Google is forced to safe search'; Check ($d.tube) 'YouTube is restricted'; Check ($null -ne $d -and -not $d.other -and -not $d.tcp) 'child cannot ask another DNS server'
+Check (-not (KidWeb '--doh-url https://1.1.1.1/dns-query https://example.com')) 'child cannot use encrypted DNS'
+$chrome = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"
+KidRun 'fg6' $chrome '--no-first-run --no-default-browser-check --user-data-dir=C:\fgtmp\chrome https://poki.com'
+$t = ''; WaitFor 25 { $script:t = KidDo '"$((Get-Process chrome | Where-Object MainWindowTitle).MainWindowTitle)"'; $script:t -match 'poki' } | Out-Null; "note: chrome title '$t'"; Check ($t -match 'poki\.com') 'Chrome shows the blocked address in its title'
+Start-Sleep 3; Shot 'windows-blocked-site'
+$say = KidDo 'Add-Type -A UIAutomationClient, UIAutomationTypes; $c = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ProcessIdProperty), ((Get-Process FamilyGuard.App | Where-Object SessionId -eq (Get-Process -Id $PID).SessionId | Select-Object -First 1).Id); $n = @([Windows.Automation.AutomationElement]::RootElement.FindAll("Children", $c)).Count; @{ windows = $n }'; "note: app windows $($say.windows)"; Check ($say.windows -ge 2) 'blocked-site message appears'
+Get-Process chrome -IncludeUserName -ErrorAction SilentlyContinue | Where-Object UserName -like '*\fgfam' | Stop-Process -Force -ErrorAction SilentlyContinue
+$use = (Parent @{ Cmd = 'view' }).Parent.State.Usage.dan.PSObject.Properties.Value; "note: opened $($use.Sites.PSObject.Properties.Name) | blocked $($use.Blocked.PSObject.Properties.Name)"
+Check ([bool]$use.Sites.'example.org' -and [bool]$use.Blocked.'example.com' -and [bool]$use.Blocked.'poki.com') 'sites and blocks are in the report'
+Check (KidDo 'Send @{ Cmd = "request"; Kind = "Site"; Value = "https://example.com/page"; Minutes = 15 }').Ok 'child asks for one site'
+Check (Parent @{ Cmd = 'grant'; UserId = 'dan'; Kind = 'Site'; Value = 'example.com'; Minutes = 15 }).Ok 'parent approves it'; Start-Sleep 5
+Check (KidWeb 'https://example.com') 'approved site opens'; Check (-not (KidWeb 'https://poki.com')) 'the rest stays blocked'
+# השירות נהרג: Windows מפעיל אותו שוב, והמחשב לא נשאר בלי אינטרנט
+Stop-Process -Name FamilyGuard.Service -Force; Check (WaitFor 40 { try { (Send @{ Cmd = 'status' }).Status.NeedsLogin -ne $null } catch { $false } }) 'service comes back after being killed'; Start-Sleep 4
+Check (-not (Filtering)) 'filter was cleaned after the crash'; curl.exe -s -m 10 --retry 2 --retry-all-errors -o NUL https://example.com; Check ($LASTEXITCODE -eq 0) 'computer is online after the crash'
+Check (KidDo 'Send @{ Cmd = "login"; UserId = "noa"; Password = "2222" }').Ok 'child without internet signs in'; Check (-not (KidWeb 'https://example.org')) 'she is offline'
+Parent @{ Cmd = 'grant'; UserId = 'noa'; Kind = 'Site'; Value = 'example.org'; Minutes = 15 } | Out-Null; Start-Sleep 5
+Check (KidWeb 'https://example.org') 'one approved site opens for her'; Check (-not (KidWeb 'https://example.com')) 'and nothing else does'
+KidDo 'Send @{ Cmd = "logout" }' | Out-Null; Start-Sleep 4; Check (-not (Filtering)) 'filter is off when nobody needs it'
+Check (@(Get-NetFirewallRule -DisplayName 'FamilyGuard-Dns-*' -ErrorAction SilentlyContinue).Count -eq 0) 'DNS rules removed on sign out'
+$pol = 'HKLM:\SOFTWARE\Policies\Google\Chrome'; Check ((Get-ItemProperty $pol).DnsOverHttpsMode -eq 'off') 'Chrome uses the computer DNS'
+
 Restart-Service FamilyGuard
 Check (WaitFor 10 { try { (Send @{ Cmd = 'login'; UserId = 'parent'; Password = 'secret1' }).Ok } catch { $false } }) 'settings survive restart, parent signs in'
 Check ((KidStatus).NeedsLogin) 'after restart everyone signs in again'
@@ -143,6 +178,7 @@ $rdp | Stop-Process -ErrorAction SilentlyContinue; logoff ((query user 2>$null) 
 Start-Process "$env:ProgramFiles\FamilyGuard\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES' -Wait; Start-Sleep 5
 Check (-not (Get-Service FamilyGuard -ErrorAction SilentlyContinue)) 'service removed'
 Check (-not (Get-NetFirewallRule -DisplayName 'FamilyGuard-*' -ErrorAction SilentlyContinue)) 'firewall rules removed'
+Check (-not (Filtering) -and -not (Get-ItemProperty $pol -ErrorAction SilentlyContinue).DnsOverHttpsMode -and -not (Test-Path HKLM:\SOFTWARE\FamilyGuard)) 'site filter and browser settings removed'
 if (-not (Test-Path "Registry::HKEY_USERS\$sid")) { reg load "HKU\$sid" C:\Users\fgfam\NTUSER.DAT | Out-Null; 'note: checked while signed off' }
 Check (-not (TaskMgrOff)) 'task manager restored'
 if ($script:bad) { throw "$script:bad checks failed" }

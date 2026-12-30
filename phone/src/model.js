@@ -1,6 +1,18 @@
 // לוגיקה בלי מסך ובלי רשת. המבנה זהה למה שהמחשב שומר (src/Core/Models.cs)
 export const DAYS = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
-export const KINDS = { Time: 'עוד זמן', App: 'תוכנה', Internet: 'אינטרנט' };
+export const KINDS = { Time: 'עוד זמן', App: 'תוכנה', Internet: 'אינטרנט', Site: 'אתר' };
+// אותם נושאים כמו ב-src/Core/Topics.cs
+export const TOPICS = { adult: 'תוכן למבוגרים', gambling: 'הימורים', drugs: 'סמים ואלכוהול', dating: 'היכרויות', piracy: 'הורדות פיראטיות', social: 'רשתות חברתיות', video: 'וידאו וסרטים', games: 'משחקים', chat: 'צ׳אט ושיחות', ai: 'בינה מלאכותית', news: 'חדשות', shopping: 'קניות' };
+export const SAFE_TOPICS = ['adult', 'gambling', 'drugs', 'dating', 'piracy'];
+export const PROVIDERS = { netfree: 'נטפרי', rimon: 'רימון / נטספארק', etrog: 'אתרוג', other: 'סינון אחר' };
+/** מה שהוקלד או הודבק ← שם אתר. null = לא אתר. */
+export function site(text) {
+  let s = text.trim().toLowerCase(); if (!s) return null;
+  try { s = new URL(s.includes('://') ? s : 'https://' + s).hostname; } catch { return null; }
+  if (s.startsWith('www.') && s.split('.').length > 2) s = s.slice(4);
+  return /^([a-z0-9_]([a-z0-9_-]*[a-z0-9_])?\.)+[a-z][a-z0-9-]*[a-z0-9]$/.test(s) ? s : null;
+}
+export const sites = (text) => [...new Set(text.split(/[\s,]+/).filter(Boolean).map((x) => { const s = site(x); if (!s) throw new Error(`"${x}" לא נראה כמו כתובת של אתר. דוגמה: example.com`); return s; }))];
 export const newId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
 export const newCode = () => {
   const abc = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; let s = '';
@@ -83,16 +95,16 @@ export function read(fam, now = Date.now()) {
     name: fam?.name || '',
     users: vals(L.users).filter(([, v]) => v.Policy).map(([, v]) => v).sort((a, b) => (a.Policy.Role === 'Guest') - (b.Policy.Role === 'Guest') || a.Policy.DisplayName.localeCompare(b.Policy.DisplayName, 'he')),
     apps: Object.assign({}, ...vals(L.apps).map(([, v]) => v).filter((v) => typeof v === 'object')),
-    settings: { WarnMinutes: [5, 1], SignOutOnAway: true, City: CITIES[0].name, ...parse(L.settings) },
+    settings: { WarnMinutes: [5, 1], SignOutOnAway: true, City: CITIES[0].name, Networks: [], ...parse(L.settings) },
     requests: vals(L.requests).map(([, v]) => v).sort((a, b) => Date.parse(a.At) - Date.parse(b.At)),
     grants: vals(L.grants).map(([, v]) => v).filter(future),
     pause: over('pause'), lock: over('lock'), nonet: over('nonet'), usage,
-    computers: Object.entries(fam?.devices || {}).map(([id, d]) => { const s = parse(L.status?.[id]) || {}; return { id, name: d.name, user: s.User || '', at: s.At ? Date.parse(s.At) : 0, online: !!s.At && now - Date.parse(s.At) < 150000 }; }),
+    computers: Object.entries(fam?.devices || {}).map(([id, d]) => { const s = parse(L.status?.[id]) || {}; return { id, name: d.name, user: s.User || '', net: s.Network || null, problem: s.SiteProblem || '', at: s.At ? Date.parse(s.At) : 0, online: !!s.At && now - Date.parse(s.At) < 150000 }; }),
     parents: Object.entries(fam?.parents || {}).map(([id, p]) => ({ id, email: p.email })),
   };
 }
 
-export const emptyPolicy = () => ({ Id: newId(), DisplayName: '', Role: 'Child', Enabled: true, Theme: 'clean', Hours: {}, DailyMinutes: {}, WeeklyMinutes: null, InternetEnabled: true, Apps: [], HomeworkMode: false, HomeworkApps: [], HomeworkNoInternet: false, HomeworkCounts: true, ShabbatBefore: null, ShabbatAfter: null, HolidaysLikeShabbat: true, TimeUp: 'Lock', TimeUpNoInternet: true, TimeUpApps: 'All', TimeUpList: [] });
+export const emptyPolicy = () => ({ Id: newId(), DisplayName: '', Role: 'Child', Enabled: true, Theme: 'clean', Hours: {}, DailyMinutes: {}, WeeklyMinutes: null, InternetEnabled: true, Sites: 'Off', BlockedTopics: [], BlockedSites: [], AllowedSites: [], SafeSearch: true, SafeYoutube: true, Apps: [], HomeworkMode: false, HomeworkApps: [], HomeworkNoInternet: false, HomeworkCounts: true, ShabbatBefore: null, ShabbatAfter: null, HolidaysLikeShabbat: true, TimeUp: 'Lock', TimeUpNoInternet: true, TimeUpApps: 'All', TimeUpList: [] });
 export const grant = (UserId, minutes, Kind = 'Time', Value = '') => ({ Id: newId(), UserId, Kind, Value, Until: new Date(Date.now() + minutes * 60000).toISOString() });
 export const override = (UserId, minutes) => ({ UserId, Until: new Date(Date.now() + minutes * 60000).toISOString() });
 
@@ -100,7 +112,8 @@ export const override = (UserId, minutes) => ({ UserId, Until: new Date(Date.now
 export function report(history, userId, days) {
   let homework = 0;
   const perDay = days.map((d) => { let m = 0; for (const v of Object.values(history?.[d]?.[userId] || {})) { m += parse(v)?.Minutes || 0; homework += parse(v)?.Homework || 0; } return { day: d, minutes: m }; });
-  const apps = {};
+  const apps = {}, seen = {}, blocked = {};
+  for (const d of days) for (const x of Object.values(history?.[d]?.[userId] || {})) { const v = parse(x); for (const [s, n] of Object.entries(v?.Sites || {})) seen[s] = (seen[s] || 0) + n; Object.assign(blocked, v?.Blocked); }
   for (const d of days) for (const v of Object.values(history?.[d]?.[userId] || {})) for (const [a, m] of Object.entries(parse(v)?.Apps || {})) apps[a] = (apps[a] || 0) + m;
-  return { perDay, homework, total: perDay.reduce((s, x) => s + x.minutes, 0), apps: Object.entries(apps).sort((a, b) => b[1] - a[1]) };
+  return { perDay, homework, sites: Object.entries(seen).sort((a, b) => b[1] - a[1]).map(([s]) => s), blocked: Object.entries(blocked), total: perDay.reduce((s, x) => s + x.minutes, 0), apps: Object.entries(apps).sort((a, b) => b[1] - a[1]) };
 }

@@ -71,6 +71,11 @@ public class DemoClient : IClient, IPlatform
     void IPlatform.ShowMessage(int s, string t) { }
     void IPlatform.SetInternetBlocked(string u, bool b) { }
     void IPlatform.SetTaskManagerBlocked(string u, bool b) { }
+    public NetworkInfo? Net = new("demo", "הרשת בבית", ""); public List<SiteHit> Hits = []; public string? Problem;
+    void IPlatform.SetSites(string u, SiteRules? r) { }
+    string? IPlatform.SiteProblem => Problem;
+    IReadOnlyList<SiteHit> IPlatform.TakeSites() { var h = Hits; Hits = []; return h; }
+    NetworkInfo? IPlatform.Network => Net;
     void IPlatform.StartUi(int s) { }
     void IPlatform.CreateFamilyAccount(string n) { }
 }

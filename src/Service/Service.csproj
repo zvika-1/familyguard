@@ -11,4 +11,5 @@
     <ProjectReference Include="../Core/Core.csproj" />
   </ItemGroup>
   <ItemGroup><None Include="../../cloud/config.json" Link="cloud-config.json" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
+  <ItemGroup Condition="Exists('../../lists/sites.bin')"><None Include="../../lists/sites.bin" Link="sites.bin" CopyToOutputDirectory="PreserveNewest" /><None Include="../../lists/NOTICE.md" Link="sites-NOTICE.md" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
 </Project>

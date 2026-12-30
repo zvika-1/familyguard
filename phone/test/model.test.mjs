@@ -37,3 +37,8 @@ test('זמני שבת', () => {
   assert.match(M.coming('ירושלים', new Date(2026, 11, 23)), /כניסה 1[56]:\d\d, יציאה 17:\d\d/); assert.equal(M.city('לא קיים').name, 'ירושלים');
   assert.match(M.coming('תל אביב', new Date(2027, 5, 20)), /כניסה 19:[23]\d, יציאה 20:3\d/);
 });
+test('אתרים', () => {
+  assert.deepEqual(M.sites('https://www.Example.com/a?b\n x.co.il, x.co.il'), ['example.com', 'x.co.il']); assert.throws(() => M.sites('hello'), /hello/); assert.equal(M.site('1.2.3.4'), null); assert.deepEqual(M.sites(' '), []);
+  const r = M.report({ d1: { a: { p: '{"Minutes":1,"Sites":{"x.com":1,"y.com":2},"Blocked":{"z.com":"משחקים"}}', q: '{"Minutes":1,"Sites":{"x.com":5}}' } } }, 'a', ['d1']);
+  assert.deepEqual(r.sites, ['x.com', 'y.com']); assert.deepEqual(r.blocked, [['z.com', 'משחקים']]);
+});

@@ -6,3 +6,4 @@ dist/
 shots/
 node_modules/
 *-debug.log
+lists/sites.bin

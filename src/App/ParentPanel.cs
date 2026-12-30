@@ -67,12 +67,16 @@ public class ParentPanel : DockPanel
         {
             Button Yes(int m) => Button($"{m} דקות", () => Do(new() { Cmd = "grant", UserId = q.UserId, Kind = q.Kind, Value = q.Value, Minutes = m }, "אושר"), Look.Primary);
             var card = Card(Text($"{q.UserName} מבקש/ת: {Core.Family.KindName(q.Kind)} {(q.Kind == GrantKind.App ? AppNames.Of(_v.State, q.Value) : q.Value)}{(q.Minutes > 0 ? $", {q.Minutes} דקות" : "")}", bold: true),
-                Text(q.Reason == "" ? "בלי הסבר" : q.Reason, "Muted"), Row(Yes(15), Yes(30), Yes(60), Button("דחייה", () => Do(new() { Cmd = "deny", Value = q.Id }, "נדחה"), Look.Danger)));
-            if (q.Kind == GrantKind.Internet && q.Value != "") ((StackPanel)card.Child!).Children.Insert(2, Muted("סינון לפי אתר עוד לא קיים, ולכן אישור פותח את כל האינטרנט לזמן הזה."));
+                Text(q.Reason == "" ? "בלי הסבר" : q.Reason, "Muted"), Row(Yes(15), Yes(30), Yes(60), Button("לתמיד", () => Do(new() { Cmd = "allowsite", UserId = q.UserId, Value = q.Value }, "האתר אושר לתמיד")), Button("דחייה", () => Do(new() { Cmd = "deny", Value = q.Id }, "נדחה"), Look.Danger)));
+            var parts = ((StackPanel)card.Child!).Children;
+            if (q.Kind != GrantKind.Site) { var row = (WrapPanel)parts[2]; row.Children.RemoveAt(3); }     // "לתמיד" רק לאתרים
+            if (q.Kind == GrantKind.Internet && q.Value != "") parts.Insert(2, Muted("הבקשה הגיעה ממחשב עם גרסה ישנה: אישור פותח את כל האינטרנט לזמן הזה."));
+            if (q.Link != "") parts.Insert(2, new SelectableTextBlock { Text = q.Link, TextWrapping = TextWrapping.Wrap, FlowDirection = FlowDirection.LeftToRight });
             card.Res(Border.BorderBrushProperty, "Accent"); card.BorderThickness = new(2);
             col.Children.Add(card);
         }
 
+        if (_v.SiteProblem is { } bad) col.Children.Add(Card(Text("סינון האתרים לא פועל במחשב הזה", "Danger", bold: true), Text(bad)));
         col.Children.Add(Card(Text("לכל המשפחה", bold: true), Override("*", now)));
 
         foreach (var u in _v.Users)
@@ -81,7 +85,7 @@ public class ParentPanel : DockPanel
             var limit = u.DailyMinutes.TryGetValue(HebrewDays.Index(u, DateTime.Now), out var m) ? $" מתוך {Dur(m)}" : "";
             var role = u.Role switch { Role.Guest => " (אורח)", Role.Parent => " (הורה)", _ => "" };
             var card = Card(Text(u.DisplayName + role, bold: true),
-                Muted($"היום: {Dur(used)}{limit}" + (u.WeeklyMinutes is { } wk ? $" · השבוע: {Dur(PolicyEngine.WeekMinutes(_v.State, u.Id, DateTime.Now))} מתוך {Dur(wk)}" : "") + (u.InternetEnabled ? "" : " · בלי אינטרנט") + (u.HomeworkMode ? " · מצב שיעורי בית" : "") + (u.Enabled ? "" : " · ההגבלות כבויות")));
+                Muted($"היום: {Dur(used)}{limit}" + (u.WeeklyMinutes is { } wk ? $" · השבוע: {Dur(PolicyEngine.WeekMinutes(_v.State, u.Id, DateTime.Now))} מתוך {Dur(wk)}" : "") + (u.InternetEnabled ? u.Sites switch { SiteMode.Off => u.Role == Role.Parent ? "" : " · אתרים: בלי סינון", SiteMode.Only => " · רק אתרים מהרשימה", _ => " · אתרים מסוננים" } : " · בלי אינטרנט") + (u.HomeworkMode ? " · מצב שיעורי בית" : "") + (u.Enabled ? "" : " · ההגבלות כבויות")));
             var inner = (StackPanel)card.Child!;
             if (u.Role != Role.Guest && !_v.WithPassword.Contains(u.Id)) inner.Children.Add(Text("עוד לא נקבעה סיסמה. קבעו אותה בהגדרות.", "Danger", "SmallSize"));
             if (u.Role != Role.Parent)
@@ -119,7 +123,7 @@ public class ParentPanel : DockPanel
         return Card(Text("הוספת משתמש", bold: true), Row(Field("שם", name), Field("סיסמה", pw)), guest,
             Button("הוספה", async () =>
             {
-                var u = new UserPolicy { DisplayName = name.Text ?? "", Role = guest.IsChecked == true ? Role.Guest : Role.Child };
+                var u = new UserPolicy { DisplayName = name.Text ?? "", Role = guest.IsChecked == true ? Role.Guest : Role.Child }.WithSites();
                 if (!await Do(new() { Cmd = "saveuser", NewPassword = guest.IsChecked == true ? null : pw.Text, User = u })) return;
                 Show(0, _v.Users.First(x => x.Id == u.Id));     // ישר לבחירת הזמנים
                 _msg.Text = "נוסף, ומופיע במסך הכניסה. עכשיו אפשר לקבוע זמנים";
@@ -177,6 +181,23 @@ public class ParentPanel : DockPanel
         void EndLayout() { endBox.IsVisible = end.SelectedIndex == 1; endList.IsVisible = endApps.SelectedIndex > 0; }
         end.SelectionChanged += (_, _) => EndLayout(); endApps.SelectionChanged += (_, _) => EndLayout(); EndLayout();
 
+        // אתרים
+        var sites = new ComboBox { ItemsSource = new[] { "בלי סינון ובלי רישום", "חסימה לפי נושאים ורשימות", "רק אתרים שברשימת המותרים" }, SelectedIndex = (int)u.Sites };
+        var topics = Topics.All.Select(t => (t.Id, Box: Check(t.Name, u.BlockedTopics.Contains(t.Id)))).ToList();
+        var topicRow = new WrapPanel { ItemWidth = 200 }; foreach (var t in topics) topicRow.Children.Add(t.Box);
+        var safe = Check("חיפוש בטוח בגוגל, בבינג וב-DuckDuckGo", u.SafeSearch); var tube = Check("יוטיוב במצב מוגבל", u.SafeYoutube);
+        var no = SiteBox(u.BlockedSites); var yes = SiteBox(u.AllowedSites);
+        var topicBox = Col(Text("לחסום את הנושאים:", size: "SmallSize", bold: true), topicRow); var noBox = Field("אתרים חסומים, אחד בכל שורה", no);
+        var siteBox = Col(topicBox, safe, tube, Row(Field("אתרים מותרים תמיד, אחד בכל שורה", yes), noBox), Muted("כל אתר כולל את כל הדפים שלו. אתר מותר נפתח גם אם הנושא שלו חסום. האתרים נרשמים בדוח, ושינוי מתחיל לפעול בתוך דקה."));
+        void SiteLayout() { siteBox.IsVisible = sites.SelectedIndex > 0; topicBox.IsVisible = noBox.IsVisible = sites.SelectedIndex == 1; }
+        sites.SelectionChanged += (_, _) =>
+        {
+            // הדלקה ראשונה: מתחילים מהנושאים המומלצים
+            if (sites.SelectedIndex == 1 && u.Sites == SiteMode.Off && topics.All(t => t.Box.IsChecked != true)) foreach (var t in topics) t.Box.IsChecked = Topics.Default.Contains(t.Id);
+            SiteLayout();
+        };
+        SiteLayout();
+
         var apps = new AppPicker(_v.State, u.Apps, minutes: true);
         var hw = Check("מצב שיעורי בית דלוק תמיד", u.HomeworkMode); var hwNet = Check("האינטרנט מנותק", u.HomeworkNoInternet); var hwCount = Check("הזמן נספר בזמן השימוש היומי והשבועי", u.HomeworkCounts);
         var hwApps = new AppPicker(_v.State, u.HomeworkApps);
@@ -211,6 +232,9 @@ public class ParentPanel : DockPanel
                 (u.TimeUp, u.TimeUpNoInternet, u.TimeUpApps, u.TimeUpList) = ((TimeUp)end.SelectedIndex, endNet.IsChecked == true, (TimeUpApps)endApps.SelectedIndex, endList.Exes);
                 if (u.TimeUp == TimeUp.Limit && u.TimeUpApps != TimeUpApps.All && u.TimeUpList.Count == 0) throw new UserError("כשנגמר הזמן: צריך לבחור לפחות תוכנה אחת ברשימה");
                 u.Apps = apps.Items.Select(x => new AppRule { Exe = x.Exe, DailyMinutes = Num(x.Minutes, x.Name) }).ToList();
+                (u.Sites, u.SafeSearch, u.SafeYoutube, u.BlockedTopics) = ((SiteMode)sites.SelectedIndex, safe.IsChecked == true, tube.IsChecked == true, topics.Where(t => t.Box.IsChecked == true).Select(t => t.Id).ToList());
+                List<string> Lines(TextBox t) => (t.Text ?? "").Split(['\n', '\r', ',', ' '], StringSplitOptions.RemoveEmptyEntries).ToList();
+                (u.AllowedSites, u.BlockedSites) = (Lines(yes), Lines(no));
                 u.HomeworkMode = hw.IsChecked == true;
                 (u.HomeworkApps, u.HomeworkNoInternet, u.HomeworkCounts) = (hwApps.Exes, hwNet.IsChecked == true, hwCount.IsChecked == true);
                 if (u.HomeworkMode && u.HomeworkApps.Count == 0) throw new UserError("שיעורי בית: צריך לבחור לפחות תוכנה אחת");
@@ -233,6 +257,7 @@ public class ParentPanel : DockPanel
             Card(Text("שעות וימים", bold: true), by, grid, holy, Row(before, beforeMin, Text("דקות")), Row(after, afterMin, Text("דקות")),
                 Muted(Shabbat.Coming(DateTime.Now, _v.City, TimeZoneInfo.Local) + ". את העיר משנים בהגדרות הכלליות. אחרי צאת שבת נפתח גם אם \"שבת\" לא מסומנת כמותרת, ועד אז סגור."), Muted("מותר לכתוב כמה טווחים עם פסיק. החגים מחושבים לפי הלוח העברי, והיום מתחלף בחצות.")),
             Card(Text("מה קורה כשנגמר הזמן", bold: true), Muted("גם מחוץ לשעות הפעילות. \"נעילה עכשיו\" של ההורים נועלת תמיד לגמרי."), end, endBox),
+            Card(Text("אתרים", bold: true), sites, siteBox),
             Card(Text("תוכנות", bold: true), Muted("בלי מספר דקות התוכנה חסומה לגמרי."), apps),
             Card(Text("שיעורי בית", bold: true), Muted("רק התוכנות שתבחרו כאן נפתחות. אחרי שתבחרו, הילד יוכל להיכנס לשיעורי בית בעצמו ולחזור. אם הזמן לא נספר, אפשר להמשיך בשיעורי בית גם כשזמן השימוש נגמר, בתוך שעות הפעילות."), hwApps, hwNet, hwCount, hw),
             del);
@@ -242,7 +267,7 @@ public class ParentPanel : DockPanel
     // ---------- דוחות ----------
     Control Reports()
     {
-        var col = Col(Muted("המידע נשמר 60 יום. הזמנים כוללים את כל המחשבים המחוברים; היומן הוא של המחשב הזה."));
+        var col = Col(Muted("המידע נשמר 60 יום. הזמנים כוללים את כל המחשבים המחוברים; האתרים והיומן הם של המחשב הזה."));
         var days = Enumerable.Range(0, 7).Select(i => DateTime.Today.AddDays(-i)).ToList();
         foreach (var u in _v.Users.Where(u => u.Role != Role.Parent))
         {
@@ -251,6 +276,12 @@ public class ParentPanel : DockPanel
             var p = (StackPanel)c.Child!;
             foreach (var a in use.SelectMany(x => x.Apps).GroupBy(x => x.Key, StringComparer.OrdinalIgnoreCase).Select(g => (g.Key, Sum: g.Sum(x => x.Value))).OrderByDescending(x => x.Sum).Take(12))
                 p.Children.Add(Row(Text(AppNames.Of(_v.State, a.Key)), Muted(Dur(a.Sum))));
+            var seen = use.SelectMany(x => x.Sites).GroupBy(x => x.Key).OrderByDescending(g => g.Sum(x => x.Value)).Take(40).Select(g => g.Key).ToList();
+            if (seen.Count > 0) p.Children.Add(Field("אתרים שנפתחו", Ltr(string.Join("  ·  ", seen))));
+            var no = use.SelectMany(x => x.Blocked).DistinctBy(x => x.Key).Take(20).ToList();
+            if (no.Count > 0) p.Children.Add(Field("אתרים שנחסמו", Muted("גם אתרים שדף אחר ניסה לטעון ברקע, בלי שהילד פתח אותם.")));
+            foreach (var x in no)
+                p.Children.Add(Row(Ltr(x.Key), Muted(x.Value), u.AllowedSites.Contains(x.Key) ? Text("מותר מעכשיו", "Accent", "SmallSize") : Button("לאשר לתמיד", async () => { await Do(new() { Cmd = "allowsite", UserId = u.Id, Value = x.Key }, x.Key + " אושר"); })));
             col.Children.Add(c);
         }
         var log = Card(Text("יומן", bold: true));
@@ -258,6 +289,27 @@ public class ParentPanel : DockPanel
             ((StackPanel)log.Child!).Children.Add(Text($"{a.At.ToLocalTime():dd/MM HH:mm}  {a.User}: {a.Text}", "Muted", "SmallSize"));
         col.Children.Add(log);
         return col;
+    }
+
+    static TextBlock Ltr(string s) { var t = Text(s); t.FlowDirection = FlowDirection.LeftToRight; return t; }
+
+    // ---------- רשת עם נטפרי, רימון וכדומה ----------
+    Control Network()
+    {
+        var title = Text("רשת עם נטפרי, רימון או סינון אחר", bold: true);
+        var why = Muted("ברשת מסומנת Family Guard משאיר לספק הסינון את מה שהוא חוסם ממילא (תוכן למבוגרים, הימורים, סמים, היכרויות, הורדות פיראטיות וחיפוש בטוח), וכך השניים לא מתנגשים. שאר הנושאים, הרשימות שלכם, הזמנים והדוחות ממשיכים כרגיל. ברשת אחרת, למשל נקודה חמה של טלפון, הסינון המלא חוזר לבד.");
+        var others = _v.Networks.Where(n => n.Id != _v.Network?.Id).ToList();
+        string Kind(NetworkMark m) => m.Provider == "" ? "בלי סינון" : Providers.Name(m.Provider) + (m.FilterToo ? ", וגם סינון מלא" : "");
+        var list = Col(others.Select(n => (Control)Row(Text($"{n.Name}: {Kind(n)}"), Button("הסרה", async () => { await Do(new() { Cmd = "network", UserId = n.Id, Text = n.Name }, "הסימון הוסר"); }))).ToArray());
+        if (_v.Network is not { } net) return Card(title, why, Text("המחשב לא מחובר עכשיו לרשת. התחברו, ואז אפשר לסמן אותה."), list);
+        var mark = _v.Networks.FirstOrDefault(n => n.Id == net.Id);
+        var found = net.Detected == "" ? "לא זוהה סינון" : "זוהה " + Providers.Name(net.Detected);
+        string?[] ids = [null, "", .. Providers.All.Select(p => p.Id)];
+        var pick = new ComboBox { ItemsSource = new[] { $"אוטומטי ({found})", "אין סינון ברשת הזאת" }.Concat(Providers.All.Select(p => p.Name)).ToList(), SelectedIndex = Array.IndexOf(ids, mark?.Provider) };
+        var too = Check("לסנן גם כאן את כל הנושאים, בנוסף לספק", mark?.FilterToo == true);
+        void Show() => too.IsVisible = pick.SelectedIndex > 1; pick.SelectionChanged += (_, _) => Show(); Show();
+        return Card(title, why, Field($"הרשת עכשיו: {net.Name}", pick), too,
+            Button("שמירת הסימון", async () => { await Do(new() { Cmd = "network", UserId = net.Id, Text = net.Name, Value = ids[pick.SelectedIndex], On = too.IsChecked == true }, "הרשת סומנה"); }, Look.Primary), list);
     }
 
     // ---------- הגדרות כלליות ----------
@@ -277,7 +329,7 @@ public class ParentPanel : DockPanel
                 }, Look.Primary)),
             Card(Text("זמני שבת", bold: true), Field("העיר שלפיה מחשבים כניסת שבת וצאת שבת", city), Muted(Shabbat.Coming(DateTime.Now, _v.City, TimeZoneInfo.Local) + $". הכניסה היא {Shabbat.Find(_v.City).Candles} דקות לפני השקיעה.")),
             Card(Text("אחרי מצב שינה, מסך כבוי או נעילה", bold: true), Muted("כשהמסך כבוי הזמן לא נספר."), away),
-            Update(), Cloud(), Windows(),
+            Network(), Update(), Cloud(), Windows(),
             Card(Text("החלפת סיסמת ההורים", bold: true), Row(p1, p2),
                 Button("החלפה", async () =>
                 {

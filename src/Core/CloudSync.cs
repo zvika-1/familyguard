@@ -188,12 +188,12 @@ public class CloudSync(Guard guard, CloudConfig cfg, CloudLink link, Action<Clou
         {
             var today = f.DayOf(now); var keep = Enumerable.Range(0, 8).Select(i => f.DayOf(now.AddDays(-i))).ToHashSet();
             // היום ואתמול, כדי שהדקות האחרונות לפני חצות לא יאבדו
-            var u = f.State.Usage.SelectMany(x => x.Value.Where(d => d.Key == today || d.Key == f.DayOf(now.AddDays(-1))).Select(d => (Path: $"{d.Key}/{x.Key}/{link.Uid}", Json: Json.To(d.Value)))).ToList();
+            var u = f.State.Usage.SelectMany(x => x.Value.Where(d => d.Key == today || d.Key == f.DayOf(now.AddDays(-1))).Select(d => (Path: $"{d.Key}/{x.Key}/{link.Uid}", Json: Json.To(d.Value), Light: Json.To(d.Value.WithoutSites())))).ToList();
             var a = f.State.Audit.Where(x => x.At > link.AuditSent).OrderBy(x => x.At).Take(200).Select(x => (Day: f.DayOf(x.At), x.At, Json: Json.To(x))).ToList();
             return (u, a, keep);
         });
-        var patch = new JsonObject { ["live/status/" + link.Uid] = Json.To(new { At = now, User = who, Version }) };
-        foreach (var u in usage) { patch["live/usage/" + u.Path] = u.Json; patch["history/" + u.Path] = u.Json; }
+        var patch = new JsonObject { ["live/status/" + link.Uid] = Json.To(new { At = now, User = who, Version, guard.Network, guard.SiteProblem }) };
+        foreach (var u in usage) { patch["live/usage/" + u.Path] = u.Light; patch["history/" + u.Path] = u.Json; }
         var apps = guard.Sync(f => Json.To(AppNames.Mine(f.State)));
         if (apps != _sentApps) patch["live/apps/" + link.Uid] = apps;
         int n = 0;

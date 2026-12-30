@@ -7,7 +7,7 @@ namespace FamilyGuard.Service;
 
 class WindowsPlatform(Action<string> log) : IPlatform
 {
-    const string RulePrefix = "FamilyGuard-NoInternet-";
+    const string AllRules = "FamilyGuard-", RulePrefix = "FamilyGuard-NoInternet-", DnsPrefix = "FamilyGuard-Dns-";
     static readonly string Win = Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd('\\') + "\\";
     static readonly string[] SystemDirs = ["System32\\", "SysWOW64\\", "SystemApps\\", "ImmersiveControlPanel\\", "WinSxS\\"];
     // האנטי-וירוס של Windows
@@ -82,13 +82,21 @@ class WindowsPlatform(Action<string> log) : IPlatform
     /// <summary>כלל בחומת האש של Windows שחל רק על המשתמש הזה. נשאר גם אם השירות נעצר.</summary>
     public void SetInternetBlocked(string windowsUser, bool blocked)
     {
-        string sid;
-        try { sid = new NTAccount(Environment.MachineName, windowsUser).Translate(typeof(SecurityIdentifier)).Value; }
-        catch (IdentityNotMappedException) { log($"החשבון {windowsUser} לא קיים"); return; }
+        if (Sid(windowsUser) is not { } sid) return;
         dynamic policy = Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FwPolicy2", true)!)!;
         var name = RulePrefix + sid;
         policy.Rules.Remove(name);                  // לא זורק שגיאה אם הכלל לא קיים
-        if (!blocked) return;
+        if (blocked) policy.Rules.Add(BlockRule(name, windowsUser, sid));
+    }
+
+    string? Sid(string windowsUser)
+    {
+        try { return new NTAccount(Environment.MachineName, windowsUser).Translate(typeof(SecurityIdentifier)).Value; }
+        catch (IdentityNotMappedException) { log($"החשבון {windowsUser} לא קיים"); return null; }
+    }
+
+    static dynamic BlockRule(string name, string windowsUser, string sid)
+    {
         dynamic rule = Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FWRule", true)!)!;
         rule.Name = name;
         rule.Description = "Family Guard: " + windowsUser;
@@ -97,14 +105,39 @@ class WindowsPlatform(Action<string> log) : IPlatform
         rule.Profiles = int.MaxValue;               // כל סוגי הרשתות
         rule.LocalUserAuthorizedList = $"D:(A;;CC;;;{sid})";
         rule.Enabled = true;
-        policy.Rules.Add(rule);
+        return rule;
+    }
+
+    // שרתי DNS ציבוריים, שדרכם אפשר לשאול כתובות בלי לעבור בסינון
+    const string PublicDns = "1.1.1.1,1.0.0.1,1.1.1.2,1.1.1.3,8.8.8.8,8.8.4.4,9.9.9.9,149.112.112.112,208.67.222.222,208.67.220.220,94.140.14.14,94.140.15.15,2606:4700:4700::1111,2606:4700:4700::1001,2001:4860:4860::8888,2001:4860:4860::8844,2620:fe::fe";
+    readonly SiteGuard _sites = new(log);
+    public Task WatchNetwork(CancellationToken stop) => _sites.Watch(stop);
+    public string? SiteProblem => _sites.Problem;
+    public IReadOnlyList<SiteHit> TakeSites() => _sites.Take();
+    public NetworkInfo? Network => _sites.Network;
+
+    /// <summary>הסינון עצמו, וחסימה לתוכנות של הילד לשאול שרתי DNS אחרים. Windows עצמו ממשיך לשאול דרך הסינון.</summary>
+    public void SetSites(string windowsUser, SiteRules? rules)
+    {
+        _sites.Set(windowsUser, rules);
+        if (Sid(windowsUser) is not { } sid) return;
+        dynamic policy = Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FwPolicy2", true)!)!;
+        foreach (var part in new[] { "Udp-", "Tcp-", "Public-" }) policy.Rules.Remove(DnsPrefix + part + sid);
+        if (rules is null) return;
+        foreach (var (part, protocol) in new[] { ("Udp-", 17), ("Tcp-", 6), ("Public-", 256) })
+        {
+            dynamic r = BlockRule(DnsPrefix + part + sid, windowsUser, sid);
+            r.Protocol = protocol;
+            if (protocol == 256) r.RemoteAddresses = PublicDns; else r.RemotePorts = "53,853";
+            policy.Rules.Add(r);
+        }
     }
 
     static void RemoveAllRules()
     {
         dynamic policy = Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FwPolicy2", true)!)!;
         var names = new List<string>();
-        foreach (dynamic r in policy.Rules) if (r.Name is string n && n.StartsWith(RulePrefix)) names.Add(n);
+        foreach (dynamic r in policy.Rules) if (r.Name is string n && n.StartsWith(AllRules)) names.Add(n);
         foreach (var n in names) policy.Rules.Remove(n);
     }
 
@@ -128,6 +161,7 @@ class WindowsPlatform(Action<string> log) : IPlatform
     public static void UndoAll(bool offlineToo)
     {
         RemoveAllRules();
+        SiteGuard.UndoAll();
         foreach (var sid in Registry.Users.GetSubKeyNames().Where(n => n.StartsWith("S-1-5-21-") && !n.EndsWith("_Classes")))
             using (var hive = Registry.Users.OpenSubKey(sid, true)) if (hive is not null) TaskManager(hive, false);
         if (!offlineToo) return;

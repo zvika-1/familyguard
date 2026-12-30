@@ -1,7 +1,7 @@
 namespace FamilyGuard.Core;
 
 public enum Role { Child, Guest, Parent }
-public enum GrantKind { Time, App, Internet }
+public enum GrantKind { Time, App, Internet, Site }
 /// <summary>כשנגמר הזמן: חוזרים למסך הכניסה, או נשארים מחוברים עם הגבלות.</summary>
 public enum TimeUp { Lock, Limit }
 /// <summary>אילו תוכנות נפתחות אחרי שנגמר הזמן: כולן, רק הרשימה (לבנה), או כולן חוץ מהרשימה (שחורה).</summary>
@@ -47,6 +47,15 @@ public class UserPolicy
     public List<string> TimeUpList { get; set; } = new();
 
     public bool InternetEnabled { get; set; } = true;
+    /// <summary>סינון אתרים. Off = לא נוגעים באינטרנט וגם לא רושמים אתרים.</summary>
+    public SiteMode Sites { get; set; }
+    public List<string> BlockedTopics { get; set; } = new();
+    public List<string> BlockedSites { get; set; } = new();
+    public List<string> AllowedSites { get; set; } = new();
+    public bool SafeSearch { get; set; } = true;
+    public bool SafeYoutube { get; set; } = true;
+    /// <summary>ההגדרה שמוצעת למשתמש חדש.</summary>
+    public UserPolicy WithSites() { (Sites, BlockedTopics) = (SiteMode.Filter, [.. Topics.Default]); return this; }
     public List<AppRule> Apps { get; set; } = new();
 
     /// <summary>מצב שיעורי בית: רק התוכנות שברשימה מותרות.</summary>
@@ -76,6 +85,8 @@ public class FamilyConfig
     public bool SignOutOnAway { get; set; } = true;
     /// <summary>לפי איזו עיר מחשבים כניסת שבת וצאת שבת.</summary>
     public string City { get; set; } = Shabbat.DefaultCity;
+    /// <summary>רשתות שיש בהן כבר סינון, כמו נטפרי או רימון.</summary>
+    public List<NetworkMark> Networks { get; set; } = new();
 }
 
 public class Grant
@@ -102,6 +113,8 @@ public class TimeRequest
     public GrantKind Kind { get; set; }
     public string Value { get; set; } = "";
     public string Reason { get; set; } = "";
+    /// <summary>הקישור המלא שהילד שלח, כדי שההורים יוכלו לבדוק.</summary>
+    public string Link { get; set; } = "";
     /// <summary>כמה דקות הילד ביקש. 0 = לא ציין.</summary>
     public int Minutes { get; set; }
     public DateTimeOffset At { get; set; }
@@ -120,10 +133,17 @@ public class DayUsage
     /// <summary>שיעורי בית שלא נספרו בזמן השימוש.</summary>
     public double Homework { get; set; }
     public Dictionary<string, double> Apps { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>אתרים שנפתחו ← כמה פעמים. אתרים שנחסמו ← למה.</summary>
+    public Dictionary<string, int> Sites { get; set; } = new();
+    public Dictionary<string, string> Blocked { get; set; } = new();
+    /// <summary>בלי האתרים: מה שכל המחשבים והטלפונים מקבלים בכל דקה. האתרים נשמרים רק בהיסטוריה.</summary>
+    public DayUsage WithoutSites() => new() { Minutes = Minutes, Homework = Homework, Apps = Apps };
     public static DayUsage Sum(DayUsage a, DayUsage b)
     {
         var r = new DayUsage { Minutes = a.Minutes + b.Minutes, Homework = a.Homework + b.Homework };
         foreach (var x in a.Apps.Concat(b.Apps)) r.Apps[x.Key] = r.Apps.GetValueOrDefault(x.Key) + x.Value;
+        foreach (var x in a.Sites.Concat(b.Sites)) r.Sites[x.Key] = r.Sites.GetValueOrDefault(x.Key) + x.Value;
+        foreach (var x in a.Blocked.Concat(b.Blocked)) r.Blocked[x.Key] = x.Value;
         return r;
     }
 }

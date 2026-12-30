@@ -1,7 +1,8 @@
 namespace FamilyGuard.Core;
 
+/// <param name="SitesOnly">האינטרנט חסום, אבל הורה אישר אתר: רק האתרים שאושרו נפתחים.</param>
 /// <param name="Limited">הזמן נגמר, אבל ההורים בחרו שהילד יישאר מחובר עם הגבלות.</param>
-public record Decision(bool Allowed, string Reason, int? MinutesLeft, bool Internet, bool Paused, bool Limited = false);
+public record Decision(bool Allowed, string Reason, int? MinutesLeft, bool Internet, bool Paused, bool Limited = false, bool SitesOnly = false);
 
 /// <summary>כל ההחלטות במקום אחד, בלי תלות ב-Windows, כדי שאפשר יהיה לבדוק הכול.</summary>
 public static class PolicyEngine
@@ -13,6 +14,8 @@ public static class PolicyEngine
 
     static IEnumerable<Grant> ActiveGrants(FamilyState s, string user, GrantKind kind, DateTimeOffset now) =>
         s.Grants.Where(g => g.UserId == user && g.Kind == kind && g.Until > now);
+
+    public static IEnumerable<string> GrantedSites(FamilyState s, string user, DateTimeOffset now) => ActiveGrants(s, user, GrantKind.Site, now).Select(g => g.Value);
 
     /// <summary>המחשב הזה ועוד כל המחשבים האחרים של המשפחה.</summary>
     public static DayUsage Usage(FamilyState s, string user, string day)
@@ -39,6 +42,7 @@ public static class PolicyEngine
 
         bool netCut = Active(s.NoInternet, p.Id, now);
         if (!p.Enabled || Active(s.Pauses, p.Id, now)) return new(true, "", null, !netCut, true);
+        bool site = !netCut && GrantedSites(s, p.Id, now).Any();
 
         bool approved = ActiveGrants(s, p.Id, GrantKind.Internet, now).Any();
         bool net = !netCut && ((p.InternetEnabled && !(p.HomeworkMode && p.HomeworkNoInternet)) || approved);
@@ -50,11 +54,11 @@ public static class PolicyEngine
         var extra = ActiveGrants(s, p.Id, GrantKind.Time, now).Select(g => (g.Until - now).TotalMinutes).DefaultIfEmpty(0).Max();
         if (extra > 0 && left is not null) { left = Math.Max(left.Value, extra); reason = ""; }
 
-        if (left is null) return new(true, "", null, net, false);
+        if (left is null) return new(true, "", null, net, false, SitesOnly: site && !net);
         if (left <= 0) return p.TimeUp == TimeUp.Limit
-            ? new(true, reason, 0, net && (!p.TimeUpNoInternet || approved), false, Limited: true)
+            ? new(true, reason, 0, net && (!p.TimeUpNoInternet || approved), false, Limited: true, SitesOnly: site && !(net && (!p.TimeUpNoInternet || approved)))
             : new(false, reason, 0, net, false);
-        return new(true, "", (int)Math.Ceiling(left.Value), net, false);
+        return new(true, "", (int)Math.Ceiling(left.Value), net, false, SitesOnly: site && !net);
     }
 
     /// <summary>דקות שנותרו לפי שעות ומכסות. null = אין הגבלה.</summary>
