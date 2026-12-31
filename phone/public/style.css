@@ -32,3 +32,4 @@ dialog { background:var(--bg); color:var(--text); border:1px solid var(--line); 
 
 h3 { font-size:.95em; margin:6px 0 0 } p[dir=ltr],a[dir=ltr] { overflow-wrap:anywhere; text-align:left } a { color:var(--accent) } textarea { resize:vertical } textarea[dir=ltr] { text-align:left }
 #topics { display:grid; grid-template-columns:repeat(auto-fill,minmax(145px,1fr)); column-gap:8px } .list > .site { align-items:center } .site button { flex:none }
+.tabs { display:grid; grid-template-columns:repeat(4,1fr); gap:6px } .tabs button { padding:6px 2px }

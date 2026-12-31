@@ -121,9 +121,13 @@ public class Guard(Family family, IPlatform os, Action saveConfig, Action saveSt
                 live.AppNotice[name] = now;
                 Notify(s, live, $"{family.AppName(p.Exe)}: {Reason(u, name, p, now)}", now);
                 family.Audit(u.DisplayName, $"נחסמה תוכנה: {family.AppName(p.Exe)} ({p.Exe})", now);
+                var tries = $"נחסמה תוכנה: {family.AppName(p.Exe)} ({p.Exe})"; var day = family.DayOf(now);
+                if (family.State.Audit.Count(a => a.User == u.DisplayName && a.Text == tries && family.DayOf(a.At) == day) >= 3)
+                    family.Alert(u.DisplayName, $"ניסיונות חוזרים לפתוח תוכנה חסומה: {family.AppName(p.Exe)}", now);
             }
         }
         foreach (var p in procs) if (!p.System && p.Title is { } t) family.SeeApp(p.Exe, t);
+        family.SeeNew(u, procs.Where(p => !p.System && p.Title is not null).Select(p => p.Exe), now);
         family.AddUsage(u, elapsed.TotalMinutes, procs.Where(p => !p.System).Select(p => p.Exe), now);
     }
 
@@ -151,7 +155,7 @@ public class Guard(Family family, IPlatform os, Action saveConfig, Action saveSt
     string? _siteProblem;
     void CollectSites(DateTimeOffset now)
     {
-        if (os.SiteProblem != _siteProblem && (_siteProblem = os.SiteProblem) is { } p) family.Audit("מערכת", "סינון האתרים לא פועל: " + p, now);
+        if (os.SiteProblem != _siteProblem && (_siteProblem = os.SiteProblem) is { } p) family.Alert("מערכת", "סינון האתרים לא פועל: " + p, now);
         foreach (var h in os.TakeSites())
         {
             family.AddSite(h, now);
@@ -173,7 +177,7 @@ public class Guard(Family family, IPlatform os, Action saveConfig, Action saveSt
             var last = l.ImagesSeen > l.ImagesSince ? l.ImagesSeen : l.ImagesSince;
             bad ??= l.ImagesText ?? (now - last > TimeSpan.FromSeconds(60) ? "הבדיקה הפסיקה לדווח. נסו להפעיל מחדש את המחשב" : null);
         }
-        if (bad != ImageProblem && (ImageProblem = bad) is not null) family.Audit("מערכת", "הסתרת התמונות לא פועלת: " + bad, now);
+        if (bad != ImageProblem && (ImageProblem = bad) is not null) family.Alert("מערכת", "הסתרת התמונות לא פועלת: " + bad, now);
     }
     public string? ImageProblem { get; private set; }
 
@@ -298,9 +302,10 @@ public class Guard(Family family, IPlatform os, Action saveConfig, Action saveSt
             case "warn":
                 family.Config.WarnMinutes = (r.Warn ?? []).Where(m => m is > 0 and <= 120).Distinct().OrderDescending().ToList();
                 break;
+            case "alertsseen": family.State.AlertsSeen = now; break;
             case "city": family.Config.City = Shabbat.Find(r.Value).Name; break;
             case "away": family.Config.SignOutOnAway = r.On; break;
-            case "parentpassword": family.SetPassword(r.NewPassword ?? ""); family.Audit("הורים", "סיסמת ההורים הוחלפה", now); break;
+            case "parentpassword": family.SetPassword(r.NewPassword ?? ""); family.Alert("הורים", "סיסמת ההורים הוחלפה", now); break;
             default: throw new UserError("פקודה לא מוכרת");
         }
         if (r.Cmd != "view") Save();

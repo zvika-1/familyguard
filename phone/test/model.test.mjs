@@ -30,7 +30,7 @@ test('חגים וגרסאות', () => {
   assert.ok(M.newer('0.10.0', '0.9.9')); assert.ok(!M.newer('0.4.0', '0.4.0')); assert.ok(!M.newer('0.4.0', '1.0.0'));
 });
 test('דוח', () => {
-  const r = M.report({ d1: { a: { p: '{"Minutes":10,"Apps":{"x.exe":3}}', q: '{"Minutes":5,"Apps":{"x.exe":4,"y.exe":9}}' } } }, 'a', ['d1', 'd2']);
+  const r = M.report({ '2026-12-23': { a: { p: '{"Minutes":10,"Apps":{"x.exe":3}}', q: '{"Minutes":5,"Apps":{"x.exe":4,"y.exe":9}}' } } }, 'a', 7, new Date(2026, 11, 23, 12));
   assert.equal(r.total, 15); assert.deepEqual(r.apps, [['y.exe', 9], ['x.exe', 7]]);
 });
 test('זמני שבת', () => {
@@ -39,6 +39,14 @@ test('זמני שבת', () => {
 });
 test('אתרים', () => {
   assert.deepEqual(M.sites('https://www.Example.com/a?b\n x.co.il, x.co.il'), ['example.com', 'x.co.il']); assert.throws(() => M.sites('hello'), /hello/); assert.equal(M.site('1.2.3.4'), null); assert.deepEqual(M.sites(' '), []);
-  const r = M.report({ d1: { a: { p: '{"Minutes":1,"Sites":{"x.com":1,"y.com":2},"Blocked":{"z.com":"משחקים"}}', q: '{"Minutes":1,"Sites":{"x.com":5}}' } } }, 'a', ['d1']);
+  const r = M.report({ '2026-12-23': { a: { p: '{"Minutes":1,"Sites":{"x.com":1,"y.com":2},"Blocked":{"z.com":"משחקים"}}', q: '{"Minutes":1,"Sites":{"x.com":5}}' } } }, 'a', 1, new Date(2026, 11, 23, 12));
   assert.deepEqual(r.sites, ['x.com', 'y.com']); assert.deepEqual(r.blocked, [['z.com', 'משחקים']]);
+});
+test('תקופות, השוואה והתראות', () => {
+  const now = new Date(2026, 11, 23, 12), H = {}; M.daysBack(60, now).forEach((d, i) => { H[d] = { a: { p: JSON.stringify({ Minutes: i < 7 ? 20 : 10, Images: 1 }) } }; }); const R = (n) => M.report(H, 'a', n, now);
+  assert.equal(R(1).total, 20); assert.ok(Math.abs(R(1).before - 130 / 7) < 1e-9); assert.deepEqual([R(7).total, R(7).before, R(7).active, R(7).hidden], [140, 70, 7, 7]); assert.equal(R(7).bars.map((b) => b.label).join(' '), 'ה׳ ו׳ ש׳ א׳ ב׳ ג׳ ד׳');
+  assert.deepEqual([R(28).total, R(28).before, R(28).bars.length], [350, 280, 4]); assert.deepEqual(R(28).bars.at(-1), { label: '17.12', minutes: 140 }); assert.deepEqual([R(56).total, R(56).before, R(56).bars.length], [630, null, 8]);
+  assert.equal(M.compare(5, null, 7), null); assert.match(M.compare(140, 70, 7), /^1 שע׳ ו-10 דק׳ יותר/); assert.match(M.compare(7, 10, 1), /^3 דק׳ פחות/);
+  const at = (d) => new Date(+now - d * 864e5).toISOString(), S = M.read({ devices: { p: { name: 'סלון' } }, live: { alerts: { p: JSON.stringify([{ At: at(1), User: 'דן', Text: 'א' }, { At: at(9), User: 'דן', Text: 'ישן' }]), q: 'לא תקין', z: '{}' } } }, +now);
+  assert.deepEqual(S.alerts.map((a) => [a.text, a.pc]), [['א', 'סלון']]);
 });

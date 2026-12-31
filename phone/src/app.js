@@ -93,6 +93,15 @@ const durations = {};
 const appName = (exe) => S.apps[M.exe(exe)] || exe.replace(/\.exe$/i, '');
 const what = (x) => x.Kind === 'App' ? appName(x.Value) : x.Value;
 
+// מה שההורה הזה כבר ראה נשמר בטלפון שלו, כך שכל הורה רואה כל התראה
+const when = (t) => new Date(t).toLocaleString('he-IL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+const line = (a) => h`<p><span class="muted">${when(a.at)} ${a.pc}</span><br>${a.user}: ${a.text}</p>`;
+function alerts() {
+  const seen = +localStorage.fgSeen || 0, away = S.computers.filter((c) => c.at && Date.now() - c.at > 3 * 864e5).map((c) => ({ at: c.at + 3 * 864e5, user: c.name, text: `המחשב לא התחבר מאז ${when(c.at)}`, pc: '' }));
+  const all = [...S.alerts, ...away].filter((a) => a.at > seen).sort((a, b) => b.at - a.at);
+  return all.length > 0 && h`<section class="card hot" id="alerts"><h2>התראות חדשות</h2>${all.slice(0, 5).map(line)}${all.length > 5 && h`<p class="muted">ועוד ${all.length - 5}. כולן מופיעות בדוחות.</p>`}<div class="row">${btn('seen', 'ראיתי', 'main', { at: all[0].at })}</div></section>`;
+}
+
 function home() {
   const now = new Date(), today = M.dayKey(now);
   show(h`<div class="row top"><h1>${S.name}</h1><span id="offline" class="bad" hidden>אין חיבור</span></div>
@@ -101,6 +110,7 @@ function home() {
     ${!S.computers.length && h`<section class="card hot"><h2>עוד לא חובר מחשב</h2><p>התקינו את Family Guard במחשב, ואז הוסיפו אותו כאן.</p>${btn('code', 'הוספת מחשב', 'main', { kind: 'device' })}</section>`}
     ${S.computers.filter((c) => c.online && c.problem).map((c) => h`<section class="card hot"><h2 class="bad">סינון האתרים לא פועל ב${c.name}</h2><p>${c.problem}</p></section>`)}
     ${S.computers.filter((c) => c.online && c.images).map((c) => h`<section class="card hot"><h2 class="bad">הסתרת התמונות לא פועלת ב${c.name}</h2><p>${c.images}</p></section>`)}
+    ${alerts()}
     ${S.users.length > 0 && h`<section class="card"><h2>לכל המשפחה</h2>${controls('*', 'כולם')}</section>`}
     ${S.users.map(({ Policy: p, Hash }) => {
       const used = S.usage[p.Id]?.[today] || 0, max = p.DailyMinutes?.[M.dayIndex(p, now)], week = M.daysBack(now.getDay() + 1).reduce((a, d) => a + (S.usage[p.Id]?.[d] || 0), 0), where = S.computers.filter((c) => c.online && c.user.split(', ').includes(p.DisplayName));
@@ -222,23 +232,27 @@ async function save() {
   } catch (e) { err.textContent = /permission/i.test(e.message) ? 'אין הרשאה' : e.message; }
 }
 
+let period = 7, loaded = 0;                        // כמה ימים מוצגים, וכמה ימים כבר נטענו
 async function reports() {
-  if (!history) {
+  const need = M.needDays(period);
+  if (!history || loaded < need) {
     show(h`<h1>דוחות</h1><p class="center">טוען...</p>`, true);
     const from = (k, n) => get(query(ref(db, path(k)), orderByKey(), startAt(M.daysBack(n).at(-1))));
-    try { [history, audit] = (await Promise.all([from('history', 7), from('audit', 3)])).map((s) => s.val() || {}); } catch (e) { fail(e); return; }
+    try { const [a, b] = (await Promise.all([from('history', need), from('audit', 3)])).map((s) => s.val() || {}); if (need < M.needDays(period)) return; [history, audit, loaded] = [a, b, need]; } catch (e) { fail(e); return; }
     if (view.name !== 'reports') return;
   }
-  const days = M.daysBack(7), names = Object.fromEntries(S.computers.map((c) => [c.id, c.name]));
+  const names = Object.fromEntries(S.computers.map((c) => [c.id, c.name])), short = (m) => m < 1 ? '' : m < 60 ? Math.round(m) : `${Math.floor(Math.round(m) / 60)}:${String(Math.round(m) % 60).padStart(2, '0')}`;
   const log = Object.values(audit).flatMap((d) => Object.entries(d).flatMap(([dev, es]) => Object.values(es).map((e) => ({ ...M.parse(e), pc: names[dev] || '' })))).sort((a, b) => Date.parse(b.At) - Date.parse(a.At)).slice(0, 100);
-  show(h`<div class="row top"><h1>דוחות</h1>${btn('refresh', 'רענון')}</div><p class="muted">7 הימים האחרונים, מכל המחשבים. המידע נשמר חודשיים.</p>
-    ${S.users.filter((u) => u.Policy.Role !== 'Parent').map(({ Policy: p }) => { const r = M.report(history, p.Id, days), top = Math.max(60, ...r.perDay.map((x) => x.minutes)); return h`<section class="card"><h2>${p.DisplayName}</h2><p>סה״כ ${M.dur(r.total)}${r.homework > 0 && `, ועוד ${M.dur(r.homework)} שיעורי בית שלא נספרו`}</p>
-      <div class="bars" role="img" aria-label="דקות בכל יום">${[...r.perDay].reverse().map((x) => h`<div><span>${Math.round(x.minutes) || ''}</span><i style="height:${Math.round(x.minutes / top * 70)}px"></i><span>${'אבגדהוש'[new Date(x.day + 'T12:00').getDay()]}׳</span></div>`)}</div>
+  show(h`<div class="row top"><h1>דוחות</h1>${btn('refresh', 'רענון')}</div>
+    <div class="tabs">${Object.entries(M.PERIODS).map(([n, t]) => h`<button type="button" data-act="period" data-n="${n}" class="${+n === period ? 'main' : ''}" aria-pressed="${+n === period}">${t}</button>`)}</div><p class="muted">מכל המחשבים. המידע נשמר 60 יום.</p>
+    ${S.users.filter((u) => u.Policy.Role !== 'Parent').map(({ Policy: p }) => { const r = M.report(history, p.Id, period), top = Math.max(60, ...r.bars.map((x) => x.minutes)), diff = M.compare(r.total, r.before, period); return h`<section class="card"><h2>${p.DisplayName}</h2><p>סה״כ ${M.dur(r.total)}${period > 1 && r.active > 0 && `, בממוצע ${M.dur(r.total / r.active)} ליום שימוש`}${r.homework > 0 && `, ועוד ${M.dur(r.homework)} שיעורי בית שלא נספרו`}</p>${diff && h`<p class="muted">${diff}</p>`}
+      ${r.total > 0 && r.bars.length > 0 && h`<div class="bars" role="img" aria-label="${r.bars.map((x) => `${x.label} ${M.dur(x.minutes)}`).join(', ')}" style="grid-template-columns:repeat(${r.bars.length},1fr)">${r.bars.map((x) => h`<div><span>${short(x.minutes)}</span><i style="height:${Math.round(x.minutes / top * 70)}px"></i><span>${x.label}</span></div>`)}</div>`}
       <div class="list">${r.apps.slice(0, 10).map(([a, m]) => h`<div><bdi>${appName(a)}</bdi><span class="muted">${M.dur(m)}</span></div>`)}</div>
       ${r.hidden > 0 && h`<p>תמונות שהוסתרו: ${r.hidden}</p>`}
       ${r.sites.length > 0 && h`<h3>אתרים שנפתחו</h3><p dir="ltr">${r.sites.slice(0, 40).join(' · ')}</p>`}
       ${r.blocked.length > 0 && h`<h3>אתרים שנחסמו</h3><p class="muted">גם אתרים שדף אחר ניסה לטעון ברקע, בלי שהילד פתח אותם.</p><div class="list">${r.blocked.slice(0, 20).map(([s, why]) => h`<div class="site"><span><bdi>${s}</bdi> <span class="muted">${why}</span></span>${p.AllowedSites?.includes(s) ? h`<span class="on">מותר</span>` : btn('forever', 'לאשר לתמיד', '', { u: p.Id, site: s })}</div>`)}</div>`}</section>`; })}
-    <section class="card"><h2>יומן</h2><div class="list">${log.map((e) => h`<p class="muted">${new Date(e.At).toLocaleString('he-IL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} ${e.pc} · ${e.User}: ${e.Text}</p>`)}</div></section>`, true);
+    ${S.alerts.length > 0 && h`<section class="card"><h2>התראות מהשבוע האחרון</h2><div class="list">${S.alerts.map(line)}</div></section>`}
+    <section class="card"><h2>יומן, 3 ימים</h2><div class="list">${log.map((e) => h`<p class="muted">${new Date(e.At).toLocaleString('he-IL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} ${e.pc} · ${e.User}: ${e.Text}</p>`)}</div></section>`, true);
 }
 
 function settings() {
@@ -302,6 +316,8 @@ const acts = {
   logout: () => signOut(auth),
   go: (d) => { if (d.to === 'reports') history = null; go(d.to); },
   refresh: () => { history = null; render(); },
+  period: (d) => { period = +d.n; render(); },
+  seen: (d) => { localStorage.fgSeen = d.at; render(); },
   async create() {
     const name = document.getElementById('fname').value.trim(); if (!name) return toast('צריך שם למשפחה');
     const id = M.newId(); await set(ref(db, `families/${id}`), { name, parents: { [user.uid]: { email: user.email } } }); await set(ref(db, `userFamilies/${user.uid}/${id}`), true);
@@ -338,7 +354,7 @@ const acts = {
   picked: () => el('picker').close(),
   save,
   async remove() { if (!confirm(`למחוק את ${view.policy.DisplayName} מכל המחשבים?`)) return; await live({ [`users/${view.policy.Id}`]: null }); toast('נמחק'); go('home'); },
-  async unpc(d) { if (!confirm(`להסיר את "${d.name}"? ההגבלות האחרונות יישארו בו, אבל הוא לא יתעדכן יותר.`)) return; await set(ref(db, path(`devices/${d.id}`)), null); await live({ [`status/${d.id}`]: null, [`apps/${d.id}`]: null }); toast('הוסר'); },
+  async unpc(d) { if (!confirm(`להסיר את "${d.name}"? ההגבלות האחרונות יישארו בו, אבל הוא לא יתעדכן יותר.`)) return; await set(ref(db, path(`devices/${d.id}`)), null); await live({ [`status/${d.id}`]: null, [`apps/${d.id}`]: null, [`alerts/${d.id}`]: null }); toast('הוסר'); },
   async unparent(d) { if (confirm(`להסיר את ${d.name} מניהול המשפחה?`)) await set(ref(db, path(`parents/${d.id}`)), null); },
   async saveset() {
     const w = document.getElementById('warn').value.split(',').map((s) => s.trim()).filter(Boolean);

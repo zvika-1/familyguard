@@ -89,7 +89,9 @@ Type(p, "123456"); Click(p, "כניסה"); Expect(Has(p, "לכל המשפחה"),
 Shot(p, "4-family");
 Click(p, "30 דקות"); Expect(c.Family.State.Requests.Count == 1 && c.Family.State.Grants.Count == 1, "אישור בקשה");
 Click(p, "נעילה עכשיו"); Expect(c.Family.State.Locks.Count == 1, "נעילה"); Click(p, "ביטול"); Expect(c.Family.State.Locks.Count == 0, "ביטול נעילה");
-Click(p, "דוחות"); Shot(p, "6-reports");
+Expect(Has(p, "התראות חדשות") == false, "בלי התראות אין כרטיס"); c.Family.Alert("דן", "תוכנה חדשה: Steam", DateTimeOffset.Now); Click(p, "רענון"); Shot(p, "4-alerts"); Expect(Has(p, "תוכנה חדשה: Steam"), "התראה מוצגת"); Click(p, "ראיתי"); Expect(!Has(p, "התראות חדשות"), "ראיתי מסיר את ההתראה");
+for (int i = 1; i < 58; i++) c.Family.State.Usage[c.ByName("דן").Id][PolicyEngine.DayKey(DateTime.Today.AddDays(-i))] = new() { Minutes = 30 + i * 37 % 90, Apps = { ["roblox.exe"] = 20 } }; Click(p, "רענון");
+Click(p, "דוחות"); Expect(Has(p, "מ-7 הימים שלפני"), "השוואה לשבוע קודם"); Shot(p, "6-reports"); Click(p, "8 שבועות"); Shot(p, "6-reports-long"); Click(p, "היום"); Expect(Has(p, "מהממוצע"), "השוואה ליום"); Click(p, "7 ימים");
 Click(p, "המשפחה");
 var set = All<Button>(p).Where(b => b.Content is "הגדרות").Skip(1).First(); set.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
 Shot(p, "7-user");

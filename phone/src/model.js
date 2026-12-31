@@ -100,6 +100,7 @@ export function read(fam, now = Date.now()) {
     settings: { WarnMinutes: [5, 1], SignOutOnAway: true, City: CITIES[0].name, Networks: [], ...parse(L.settings) },
     requests: vals(L.requests).map(([, v]) => v).sort((a, b) => Date.parse(a.At) - Date.parse(b.At)),
     grants: vals(L.grants).map(([, v]) => v).filter(future),
+    alerts: Object.entries(L.alerts || {}).flatMap(([id, v]) => [].concat(parse(v) || []).filter((a) => a?.At && now - Date.parse(a.At) < 7 * 864e5).map((a) => ({ at: Date.parse(a.At), user: a.User, text: a.Text, pc: fam?.devices?.[id]?.name || '' }))).sort((a, b) => b.at - a.at),
     pause: over('pause'), lock: over('lock'), nonet: over('nonet'), usage,
     computers: Object.entries(fam?.devices || {}).map(([id, d]) => { const s = parse(L.status?.[id]) || {}; return { id, name: d.name, user: s.User || '', net: s.Network || null, problem: s.SiteProblem || '', images: s.ImageProblem || '', at: s.At ? Date.parse(s.At) : 0, online: !!s.At && now - Date.parse(s.At) < 150000 }; }),
     parents: Object.entries(fam?.parents || {}).map(([id, p]) => ({ id, email: p.email })),
@@ -110,12 +111,23 @@ export const emptyPolicy = () => ({ Id: newId(), DisplayName: '', Role: 'Child',
 export const grant = (UserId, minutes, Kind = 'Time', Value = '') => ({ Id: newId(), UserId, Kind, Value, Until: new Date(Date.now() + minutes * 60000).toISOString() });
 export const override = (UserId, minutes) => ({ UserId, Until: new Date(Date.now() + minutes * 60000).toISOString() });
 
-/** היסטוריה מהענן ← לכל ילד: דקות ליום, ותוכנות מהנפוצה ביותר. */
-export function report(history, userId, days) {
-  let homework = 0;
-  const perDay = days.map((d) => { let m = 0; for (const v of Object.values(history?.[d]?.[userId] || {})) { m += parse(v)?.Minutes || 0; homework += parse(v)?.Homework || 0; } return { day: d, minutes: m }; });
-  const apps = {}, seen = {}, blocked = {}; let hidden = 0;
-  for (const d of days) for (const x of Object.values(history?.[d]?.[userId] || {})) { const v = parse(x); for (const [s, n] of Object.entries(v?.Sites || {})) seen[s] = (seen[s] || 0) + n; Object.assign(blocked, v?.Blocked); hidden += v?.Images || 0; }
-  for (const d of days) for (const v of Object.values(history?.[d]?.[userId] || {})) for (const [a, m] of Object.entries(parse(v)?.Apps || {})) apps[a] = (apps[a] || 0) + m;
-  return { perDay, homework, hidden, sites: Object.entries(seen).sort((a, b) => b[1] - a[1]).map(([s]) => s), blocked: Object.entries(blocked), total: perDay.reduce((s, x) => s + x.minutes, 0), apps: Object.entries(apps).sort((a, b) => b[1] - a[1]) };
+/** תקופות לדוח, בימים. אותן תקופות ואותו חישוב כמו ב-src/Core/Report.cs */
+export const PERIODS = { 1: 'היום', 7: '7 ימים', 28: '4 שבועות', 56: '8 שבועות' };
+/** כמה ימים צריך לטעון, כולל ההשוואה לתקופה שלפני. */
+export const needDays = (days) => days === 1 ? 8 : days === 56 ? 56 : days * 2;
+/** היסטוריה מהענן ← סיכום לילד אחד. */
+export function report(history, userId, days, now = new Date()) {
+  const keys = daysBack(needDays(days), now), all = keys.map((d) => Object.values(history?.[d]?.[userId] || {}).map(parse).filter(Boolean));
+  const mins = all.map((vs) => vs.reduce((s, v) => s + (v.Minutes || 0), 0)), sum = (a) => a.reduce((s, x) => s + x, 0), use = all.slice(0, days).flat();
+  const prev = mins.slice(days).filter((m) => m > 0), add = (k) => { const r = {}; for (const v of use) for (const [n, m] of Object.entries(v[k] || {})) r[n] = (r[n] || 0) + m; return Object.entries(r).sort((a, b) => b[1] - a[1]); };
+  const at = (n) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - n), bars = [];
+  if (days === 7) for (let i = 6; i >= 0; i--) bars.push({ label: 'אבגדהוש'[at(i).getDay()] + '׳', minutes: mins[i] });
+  if (days > 7) for (let w = days / 7 - 1; w >= 0; w--) { const d = at(w * 7 + 6); bars.push({ label: `${d.getDate()}.${d.getMonth() + 1}`, minutes: sum(mins.slice(w * 7, w * 7 + 7)) }); }
+  return { total: sum(mins.slice(0, days)), before: !prev.length ? null : days === 1 ? sum(prev) / prev.length : sum(prev), active: mins.slice(0, days).filter((m) => m > 0).length, bars,
+    homework: sum(use.map((v) => v.Homework || 0)), hidden: sum(use.map((v) => v.Images || 0)), apps: add('Apps'), sites: add('Sites').map(([s]) => s), blocked: Object.entries(Object.assign({}, ...use.map((v) => v.Blocked))) };
+}
+export function compare(now, before, days) {
+  if (before === null) return null;
+  const what = days === 1 ? 'מהממוצע ליום בשבוע שלפני' : days === 7 ? 'מ-7 הימים שלפני' : 'מ-4 השבועות שלפני';
+  return Math.abs(now - before) < 1 ? 'בערך כמו קודם' : `${dur(Math.abs(now - before))} ${now > before ? 'יותר' : 'פחות'} ${what}`;
 }

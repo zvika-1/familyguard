@@ -15,7 +15,7 @@ public class CloudSync(Guard guard, CloudConfig cfg, CloudLink link, Action<Clou
     string _status = "";
     public static string Version = "";
 
-    string _sentApps = "";
+    string _sentApps = "", _sentAlerts = "";
 
     /// <summary>גרסה חדשה מוסיפה שדות. בלי זה כל הפריטים היו נראים כאילו שונו כאן, ודורסים שינוי מהטלפון.</summary>
     static void Upgrade(CloudLink l) { foreach (var (p, v) in l.Base.ToList()) l.Base[p] = SyncMap.Normalize(p, v) ?? v; }
@@ -64,7 +64,7 @@ public class CloudSync(Guard guard, CloudConfig cfg, CloudLink link, Action<Clou
         try
         {
             if (link.FamilyId is null) return;
-            try { await _http.Put(Fam("live/status/" + link.Uid), null, link.RefreshToken, ct); await _http.Put(Fam("live/apps/" + link.Uid), null, link.RefreshToken, ct); await _http.Put(Fam("devices/" + link.Uid), null, link.RefreshToken, ct); }
+            try { await _http.Put(Fam("live/status/" + link.Uid), null, link.RefreshToken, ct); await _http.Put(Fam("live/apps/" + link.Uid), null, link.RefreshToken, ct); await _http.Put(Fam("live/alerts/" + link.Uid), null, link.RefreshToken, ct); await _http.Put(Fam("devices/" + link.Uid), null, link.RefreshToken, ct); }
             catch (Exception e) when (e is HttpRequestException or CloudException) { log("cloud unlink: " + e.Message); }   // גם בלי רשת מתנתקים
             Drop();
         }
@@ -79,7 +79,7 @@ public class CloudSync(Guard guard, CloudConfig cfg, CloudLink link, Action<Clou
         save(link);
     }
 
-    void Restart() { _ready = false; _status = _sentApps = ""; var old = _restart; _restart = new(); old.Cancel(); }
+    void Restart() { _ready = false; _status = _sentApps = _sentAlerts = ""; var old = _restart; _restart = new(); old.Cancel(); }
 
     /// <summary>אותו ילד הוגדר גם במחשב הזה וגם בענן, עם אותו שם: מאחדים אותם, כולל הזמן שכבר נספר.</summary>
     static void AdoptIds(Family f, JsonNode? live)
@@ -196,13 +196,15 @@ public class CloudSync(Guard guard, CloudConfig cfg, CloudLink link, Action<Clou
         foreach (var u in usage) { patch["live/usage/" + u.Path] = u.Light; patch["history/" + u.Path] = u.Json; }
         var apps = guard.Sync(f => Json.To(AppNames.Mine(f.State)));
         if (apps != _sentApps) patch["live/apps/" + link.Uid] = apps;
+        var alerts = guard.Sync(f => Json.To(f.Alerts(now)));
+        if (alerts != _sentAlerts) patch["live/alerts/" + link.Uid] = alerts;
         int n = 0;
         foreach (var a in audit) patch[$"audit/{a.Day}/{link.Uid}/{a.At.ToUnixTimeMilliseconds()}-{n++}"] = a.Json;
         // מהמצב החי מוחקים שימוש ישן מעל שבוע; ההיסטוריה נשארת חודשיים
         if (_live?["usage"] is JsonObject old)
             foreach (var (day, users) in old) if (!days.Contains(day) && users is JsonObject uo) foreach (var (uid, devs) in uo) if (devs?[link.Uid] is not null) patch[$"live/usage/{day}/{uid}/{link.Uid}"] = null;
         await _http.Patch(Fam(), patch, link.RefreshToken, ct);
-        _sentApps = apps;
+        (_sentApps, _sentAlerts) = (apps, alerts);
         if (audit.Count > 0) { link.AuditSent = audit[^1].At; save(link); }
         await Expire(now, ct);
     }

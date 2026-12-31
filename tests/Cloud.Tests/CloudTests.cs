@@ -123,6 +123,7 @@ public class SyncTests : CloudBase
 
         await Until(async () => (string?)await mom.Read($"families/{fid}/live/status/{a.L.Uid}") is { } s && s.Contains("דן"), "phone sees who is signed in");
         await Until(async () => await mom.Read($"families/{fid}/audit") is JsonObject, "audit");
+        a.G.Sync(f => f.Alert("דן", "תוכנה חדשה: Steam", DateTimeOffset.UtcNow)); await Until(async () => (string?)await mom.Read($"families/{fid}/live/alerts/{a.L.Uid}") is { } s && s.Contains("Steam"), "alert reaches phone");
         // מחיקת ילד במחשב מגיעה לכולם
         Assert.True((await b.Send(new() { Cmd = "removeuser", Password = "secret1", UserId = "noa" })).Ok);
         await Until(() => a.User("noa") is null, "delete");

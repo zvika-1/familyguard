@@ -129,6 +129,8 @@ public class AuditEntry
     public DateTimeOffset At { get; set; }
     public string User { get; set; } = "";
     public string Text { get; set; } = "";
+    /// <summary>דבר שכדאי להורים לדעת עליו, ולא רק רישום ביומן.</summary>
+    public bool Alert { get; set; }
 }
 
 public class DayUsage
@@ -176,4 +178,6 @@ public class FamilyState
     public List<TimeRequest> Requests { get; set; } = new();
     public List<AuditEntry> Audit { get; set; } = new();
     public DateTimeOffset LastSeen { get; set; }
+    /// <summary>עד מתי ההורים כבר ראו את ההתראות במחשב הזה.</summary>
+    public DateTimeOffset AlertsSeen { get; set; }
 }

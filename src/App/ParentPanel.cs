@@ -78,6 +78,15 @@ public class ParentPanel : DockPanel
 
         if (_v.SiteProblem is { } bad) col.Children.Add(Card(Text("סינון האתרים לא פועל במחשב הזה", "Danger", bold: true), Text(bad)));
         if (_v.ImageProblem is { } bi) col.Children.Add(Card(Text("הסתרת התמונות לא פועלת במחשב הזה", "Danger", bold: true), Text(bi)));
+        var news = _v.State.Audit.Where(a => a.Alert && a.At > _v.State.AlertsSeen && now - a.At < TimeSpan.FromDays(7)).Reverse().ToList();
+        if (news.Count > 0)
+        {
+            var card = Card(Text("התראות חדשות", bold: true)); var list = ((StackPanel)card.Child!).Children;
+            foreach (var a in news.Take(6)) list.Add(Text($"{a.At.ToLocalTime():dd/MM HH:mm}  {a.User}: {a.Text}"));
+            if (news.Count > 6) list.Add(Muted($"ועוד {news.Count - 6}, ביומן שבדוחות"));
+            list.Add(Button("ראיתי", () => Do(new() { Cmd = "alertsseen" }, "סומן")));
+            card.Res(Border.BorderBrushProperty, "Accent"); card.BorderThickness = new(2); col.Children.Add(card);
+        }
         col.Children.Add(Card(Text("לכל המשפחה", bold: true), Override("*", now)));
 
         foreach (var u in _v.Users)
@@ -271,31 +280,46 @@ public class ParentPanel : DockPanel
     }
 
     // ---------- דוחות ----------
+    int _days = 7;
     Control Reports()
     {
-        var col = Col(Muted("המידע נשמר 60 יום. הזמנים כוללים את כל המחשבים המחוברים; האתרים והיומן הם של המחשב הזה."));
-        var days = Enumerable.Range(0, 7).Select(i => DateTime.Today.AddDays(-i)).ToList();
+        // מהמחשבים האחרים מגיע לכאן רק השבוע האחרון, ולכן לתקופה ארוכה יותר הנתונים היו חלקיים
+        bool linked = _v.Cloud is { Linked: true }; if (linked && _days > 7) _days = 7;
+        var col = Col(Row(Report.Periods.Where(x => !linked || x.Days <= 7).Select(x => (Control)Button(x.Name, () => { _days = x.Days; Show(1); }, x.Days == _days ? Look.Primary : Look.Plain)).ToArray()),
+            Muted(linked ? "הזמנים כוללים את כל המחשבים המחוברים; האתרים והיומן הם של המחשב הזה. תקופות ארוכות יותר: באפליקציה בטלפון." : "המידע נשמר 60 יום."));
         foreach (var u in _v.Users.Where(u => u.Role != Role.Parent))
         {
-            var use = days.Select(d => PolicyEngine.Usage(_v.State, u.Id, PolicyEngine.DayKey(d))).ToList();
-            var c = Card(Text(u.DisplayName, bold: true), Text($"היום {Dur(use[0].Minutes)}, ב-7 הימים האחרונים {Dur(use.Sum(x => x.Minutes))}" + (use.Sum(x => x.Homework) is > 0 and var study ? $", ועוד {Dur(study)} שיעורי בית שלא נספרו" : "")));
+            var r = Report.Of(_v.State, u.Id, DateTime.Today, _days);
+            var c = Card(Text(u.DisplayName, bold: true), Text($"סה״כ {Dur(r.Total)}" + (_days > 1 && r.ActiveDays > 0 ? $", בממוצע {Dur(r.Total / r.ActiveDays)} ליום שימוש" : "") + (r.Homework > 0 ? $", ועוד {Dur(r.Homework)} שיעורי בית שלא נספרו" : "")));
             var p = (StackPanel)c.Child!;
-            foreach (var a in use.SelectMany(x => x.Apps).GroupBy(x => x.Key, StringComparer.OrdinalIgnoreCase).Select(g => (g.Key, Sum: g.Sum(x => x.Value))).OrderByDescending(x => x.Sum).Take(12))
-                p.Children.Add(Row(Text(AppNames.Of(_v.State, a.Key)), Muted(Dur(a.Sum))));
-            var seen = use.SelectMany(x => x.Sites).GroupBy(x => x.Key).OrderByDescending(g => g.Sum(x => x.Value)).Take(40).Select(g => g.Key).ToList();
-            if (seen.Count > 0) p.Children.Add(Field("אתרים שנפתחו", Ltr(string.Join("  ·  ", seen))));
-            if (use.Sum(x => x.Images) is > 0 and var hid) p.Children.Add(Row(Text("תמונות שהוסתרו"), Muted(hid.ToString())));
-            var no = use.SelectMany(x => x.Blocked).DistinctBy(x => x.Key).Take(20).ToList();
-            if (no.Count > 0) p.Children.Add(Field("אתרים שנחסמו", Muted("גם אתרים שדף אחר ניסה לטעון ברקע, בלי שהילד פתח אותם.")));
-            foreach (var x in no)
-                p.Children.Add(Row(Ltr(x.Key), Muted(x.Value), u.AllowedSites.Contains(x.Key) ? Text("מותר מעכשיו", "Accent", "SmallSize") : Button("לאשר לתמיד", async () => { await Do(new() { Cmd = "allowsite", UserId = u.Id, Value = x.Key }, x.Key + " אושר"); })));
+            if ((linked && _days > 1 ? null : Report.Compare(r.Total, r.Before, _days, Dur)) is { } diff) p.Children.Add(Muted(diff));
+            if (r.Total > 0 && r.Bars.Count > 0) p.Children.Add(Bars(r.Bars));
+            foreach (var (exe, sum) in r.Apps.Take(12)) p.Children.Add(Row(Text(AppNames.Of(_v.State, exe)), Muted(Dur(sum))));
+            if (r.Sites.Count > 0) p.Children.Add(Field("אתרים שנפתחו", Ltr(string.Join("  ·  ", r.Sites.Take(40)))));
+            if (r.Images > 0) p.Children.Add(Row(Text("תמונות שהוסתרו"), Muted(r.Images.ToString())));
+            if (r.Blocked.Count > 0) p.Children.Add(Field("אתרים שנחסמו", Muted("גם אתרים שדף אחר ניסה לטעון ברקע, בלי שהילד פתח אותם.")));
+            foreach (var x in r.Blocked.Take(20))
+                p.Children.Add(Row(Ltr(x.Site), Muted(x.Why), u.AllowedSites.Contains(x.Site) ? Text("מותר מעכשיו", "Accent", "SmallSize") : Button("לאשר לתמיד", async () => { await Do(new() { Cmd = "allowsite", UserId = u.Id, Value = x.Site }, x.Site + " אושר"); })));
             col.Children.Add(c);
         }
         var log = Card(Text("יומן", bold: true));
         foreach (var a in _v.State.Audit.AsEnumerable().Reverse().Take(80))
-            ((StackPanel)log.Child!).Children.Add(Text($"{a.At.ToLocalTime():dd/MM HH:mm}  {a.User}: {a.Text}", "Muted", "SmallSize"));
+            ((StackPanel)log.Child!).Children.Add(Text($"{a.At.ToLocalTime():dd/MM HH:mm}  {a.User}: {a.Text}", a.Alert ? "Danger" : "Muted", "SmallSize"));
         col.Children.Add(log);
         return col;
+    }
+
+    static Control Bars(List<(string Label, double Minutes)> bars)
+    {
+        double top = Math.Max(60, bars.Max(b => b.Minutes)); var g = new UniformGrid { Rows = 1, MaxWidth = 90 * bars.Count, HorizontalAlignment = HorizontalAlignment.Left, Height = 110 };
+        foreach (var (label, m) in bars)
+        {
+            TextBlock Mid(string s) { var t = Muted(s); t.HorizontalAlignment = HorizontalAlignment.Center; return t; }
+            var x = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom, Margin = new(4, 0), MinWidth = 44 };
+            x.Children.AddRange([Mid(m < 1 ? "" : m < 60 ? $"{m:0}" : $"{(int)Math.Round(m) / 60}:{(int)Math.Round(m) % 60:00}"), new Border { Height = Math.Max(2, m / top * 60), CornerRadius = new(4, 4, 0, 0) }.Res(Border.BackgroundProperty, "Accent"), Mid(label)]);
+            g.Children.Add(x);
+        }
+        return g;
     }
 
     static TextBlock Ltr(string s) { var t = Text(s); t.FlowDirection = FlowDirection.LeftToRight; return t; }

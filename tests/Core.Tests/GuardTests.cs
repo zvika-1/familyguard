@@ -272,4 +272,34 @@ public class GuardTests
         os.SitesFail = false; Run(40); Assert.False(os.Net["Family"]); Assert.NotNull(os.Sites["Family"]);
         dan.AllowedSites = []; Assert.False(Send(new() { Cmd = "saveuser", Password = "secret1", User = Json.From<UserPolicy>(Json.To(dan)) }).Ok);
     }
+
+    int Alerts(string text) => f.Alerts(now).Count(a => a.Text.Contains(text));
+
+    [Fact] public void Alert_NewProgramOnlyAfterFirstDays()
+    {
+        static Proc P(string exe) => new(9, exe, null, false, exe);
+        os.P = [P("old.exe")];
+        for (int i = 0; i < 3; i++) { Login("dan", "1111"); Run(10); now = now.AddDays(1); }        // ימים ראשונים: הכול חדש, ושקט
+        Assert.Empty(f.Alerts(now)); Login("dan", "1111"); Run(10); Assert.Empty(f.Alerts(now));
+        os.P = [P("old.exe"), P("fresh.exe"), P("FreshUpdater.exe"), new(8, "sys.exe", null, true)]; Run(20);
+        Assert.Equal("תוכנה חדשה: fresh", Assert.Single(f.Alerts(now)).Text.Replace(".exe", ""));
+        now = now.AddDays(1); Login("dan", "1111"); Run(10); Assert.Single(f.Alerts(now));          // למחרת היא כבר מוכרת
+        f.State.AddOther("dan", f.DayOf(now), new() { Apps = { ["there.exe"] = 1 } }); os.P = [P("there.exe")]; Run(10); Assert.Single(f.Alerts(now));   // מוכרת ממחשב אחר
+        now = now.AddDays(8); Assert.Empty(f.Alerts(now));
+    }
+
+    [Fact] public void Alert_PasswordTriesClockAndSeen()
+    {
+        for (int i = 0; i < 2; i++) { Login(Guard.ParentId, "bad"); now = now.AddMinutes(5); }
+        Assert.Empty(f.Alerts(now)); Login("dan", "bad"); Login("dan", "bad"); Assert.Empty(f.Alerts(now));
+        Login(Guard.ParentId, "bad"); now = now.AddMinutes(5); Login(Guard.ParentId, "bad"); Assert.Equal(1, Alerts("סיסמת הורים שגויה"));
+        Run(5); now = now.AddHours(-1); Run(5); Assert.Equal(1, Alerts("הוזז"));
+        now = now.AddHours(2); Assert.True(Send(new() { Cmd = "alertsseen", Password = "secret1" }).Ok); Assert.Equal(now, f.State.AlertsSeen); Assert.False(Send(new() { Cmd = "alertsseen", Password = "no" }).Ok);
+    }
+
+    [Fact] public void Alert_BlockedProgramTriedAgain()
+    {
+        dan.Apps = [new() { Exe = "game.exe" }]; Login("dan", "1111"); os.P = [new(5, "game.exe", null, false, "Game")];
+        Run(100); Assert.Equal(0, Alerts("ניסיונות חוזרים")); Run(200); Assert.Equal(1, Alerts("ניסיונות חוזרים"));
+    }
 }

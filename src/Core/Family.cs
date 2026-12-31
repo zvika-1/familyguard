@@ -35,7 +35,8 @@ public class Family(FamilyConfig config, FamilyState state)
 
     /// <summary>בודק סיסמת הורה, כולל האטה אחרי ניסיונות כושלים.</summary>
     public void RequireParent(string? password, string who, DateTimeOffset now) =>
-        Check(password ?? "", Config.ParentHash, "סיסמת ההורים שגויה", who, now);
+        Check(password ?? "", Config.ParentHash, WrongParent, who, now);
+    const string WrongParent = "סיסמת ההורים שגויה";
 
     /// <summary>שחזור: קוד השחזור מתחלף בכל שימוש.</summary>
     public string Recover(string? code, string newPassword, string who, DateTimeOffset now)
@@ -44,7 +45,7 @@ public class Family(FamilyConfig config, FamilyState state)
         SetPassword(newPassword);
         var next = Passwords.NewRecoveryCode();
         Config.RecoveryHash = Passwords.Hash(Passwords.NormalizeRecovery(next));
-        Audit(who, "סיסמת ההורים אופסה בעזרת קוד שחזור", now);
+        Alert(who, "סיסמת ההורים אופסה בעזרת קוד שחזור", now);
         return next;
     }
 
@@ -57,6 +58,8 @@ public class Family(FamilyConfig config, FamilyState state)
         {
             Throttle.Fail(key, now);
             Audit(who, error, now);
+            if (error == WrongParent && State.Audit.Count(a => a.Text == error && now - a.At < TimeSpan.FromMinutes(30)) >= 3)
+                Alert(who, "כמה ניסיונות עם סיסמת הורים שגויה", now);
             throw new UserError(error);
         }
         Throttle.Reset(key);
@@ -232,11 +235,36 @@ public class Family(FamilyConfig config, FamilyState state)
     public void Audit(string user, string text, DateTimeOffset now) =>
         State.Audit.Add(new() { At = now, User = user, Text = text });
 
+    /// <summary>רישום ביומן שגם מוצג להורים כהתראה. אותה התראה לא חוזרת באותו יום.</summary>
+    public void Alert(string user, string text, DateTimeOffset now)
+    {
+        var day = DayOf(now);
+        if (!State.Audit.Any(a => a.Alert && a.User == user && a.Text == text && DayOf(a.At) == day)) State.Audit.Add(new() { At = now, User = user, Text = text, Alert = true });
+    }
+
+    /// <summary>ההתראות של השבוע האחרון, מהחדשה לישנה.</summary>
+    public List<AuditEntry> Alerts(DateTimeOffset now) => State.Audit.Where(a => a.Alert && now - a.At < TimeSpan.FromDays(7)).OrderByDescending(a => a.At).Take(30).ToList();
+
+    // תוכנות עזר שרצות ברקע ולא מעניינות את ההורים
+    static readonly System.Text.RegularExpressions.Regex Helper = new("updat|crash|helper|webview|service|broker|notif|report", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    /// <summary>תוכנה שהילד מפעיל בפעם הראשונה. קוראים לזה לפני AddUsage. בימים הראשונים של ילד הכול חדש, ולכן שותקים.</summary>
+    public void SeeNew(UserPolicy u, IEnumerable<string> apps, DateTimeOffset now)
+    {
+        var today = DayOf(now);
+        var mine = State.Usage.GetValueOrDefault(u.Id); var other = State.OtherUsage.GetValueOrDefault(u.Id);
+        var now_ = mine?.GetValueOrDefault(today)?.Apps;
+        var fresh = apps.Select(PolicyEngine.NormalizeExe).Distinct().Where(a => now_?.ContainsKey(a) != true).ToList();
+        if (fresh.Count == 0 || mine is null || mine.Count(d => d.Key != today && d.Value.Apps.Count > 0) < 3) return;
+        fresh.RemoveAll(a => Helper.IsMatch(a) || mine.Values.Concat(other?.Values.AsEnumerable() ?? []).Any(d => d.Apps.ContainsKey(a)));
+        if (fresh.Count > 0) Alert(u.DisplayName, "תוכנה חדשה: " + string.Join(", ", fresh.Take(5).Select(AppName).Distinct()), now);
+    }
+
     /// <summary>רושם ביומן אם שעון המחשב הוזז לאחור.</summary>
     public void GuardClock(DateTimeOffset now)
     {
         if (now.AddMinutes(5) < State.LastSeen)
-            Audit("מערכת", "שעון המחשב הוזז לאחור", now);
+            Alert("מערכת", "שעון המחשב הוזז לאחור", now);
         State.LastSeen = now;
     }
 
