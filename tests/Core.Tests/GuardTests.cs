@@ -213,6 +213,22 @@ public class GuardTests
 
     // ---------- אתרים ----------
 
+    [Fact] public void Images_LevelRequestReportAndAlarm()
+    {
+        Login("dan", "1111"); Assert.Equal(ImageLevel.Off, Poll().Images); Run(90); Assert.Null(g.ImageProblem);          // מי שהיה לו חשבון קודם: כבוי
+        dan.WithSites(); Assert.True(Poll() is { Images: ImageLevel.Modest, HidesImages: true });
+        void Beat(int n, string? bad = null) => Assert.True(Send(new() { Cmd = "images", Minutes = n, Text = bad }).Ok);
+        Beat(3); Run(50); Beat(2); Run(50); Assert.Null(g.ImageProblem); Assert.Equal(5, f.State.Usage["dan"].Values.Single().Images);
+        Run(30); Assert.NotNull(g.ImageProblem); Assert.Contains(f.State.Audit, a => a.Text.Contains("הסתרת התמונות לא פועלת")); Beat(0); Run(5); Assert.Null(g.ImageProblem);
+        Beat(0, "אין מודל"); Run(5); Assert.Equal("אין מודל", g.ImageProblem); Beat(-5); Run(5); Assert.Null(g.ImageProblem); Assert.Equal(5, f.State.Usage["dan"].Values.Single().Images);
+        // בקשה עם קישור, ואישור לזמן
+        Assert.True(Send(new() { Cmd = "request", Kind = GrantKind.Images, Value = "https://example.com/a?b=1", Text = "בחלון: חוף" }).Ok); Assert.Equal(("", "https://example.com/a?b=1"), (f.State.Requests.Single().Value, f.State.Requests.Single().Link));
+        Send(new() { Cmd = "request", Kind = GrantKind.Images, Value = "bla" }); Assert.Equal("", f.State.Requests.Single().Link);
+        Send(new() { Cmd = "grant", Password = "secret1", UserId = "dan", Kind = GrantKind.Images, Minutes = 1 }); Assert.Empty(f.State.Requests); Assert.True(Poll() is { Images: ImageLevel.Off, HidesImages: true }); Beat(9); Assert.Equal(5, f.State.Usage["dan"].Values.Single().Images);
+        Run(70); Assert.Equal(ImageLevel.Modest, Poll().Images); Beat(0);
+        Send(new() { Cmd = "logout" }); Assert.Equal(ImageLevel.Off, Poll().Images); Beat(4); Run(90); Assert.Null(g.ImageProblem); Login("parent", "secret1"); Assert.Equal(ImageLevel.Off, Poll().Images);
+    }
+
     [Fact] public void Sites_RulesFollowWhoIsSignedIn()
     {
         dan.WithSites(); os.Network = new("n1", "הבית", ""); Run(5); Assert.Null(os.Sites.GetValueOrDefault("Family"));

@@ -192,7 +192,7 @@ public class CloudSync(Guard guard, CloudConfig cfg, CloudLink link, Action<Clou
             var a = f.State.Audit.Where(x => x.At > link.AuditSent).OrderBy(x => x.At).Take(200).Select(x => (Day: f.DayOf(x.At), x.At, Json: Json.To(x))).ToList();
             return (u, a, keep);
         });
-        var patch = new JsonObject { ["live/status/" + link.Uid] = Json.To(new { At = now, User = who, Version, guard.Network, guard.SiteProblem }) };
+        var patch = new JsonObject { ["live/status/" + link.Uid] = Json.To(new { At = now, User = who, Version, guard.Network, guard.SiteProblem, guard.ImageProblem }) };
         foreach (var u in usage) { patch["live/usage/" + u.Path] = u.Light; patch["history/" + u.Path] = u.Json; }
         var apps = guard.Sync(f => Json.To(AppNames.Mine(f.State)));
         if (apps != _sentApps) patch["live/apps/" + link.Uid] = apps;

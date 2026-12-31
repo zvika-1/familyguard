@@ -11,5 +11,7 @@
     <PackageReference Include="Avalonia.Desktop" Version="11.3.24" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.24" />
     <ProjectReference Include="../Core/Core.csproj" />
+    <ProjectReference Include="../Images/Images.csproj" />
   </ItemGroup>
+  <ItemGroup Condition="Exists('../../images/model.onnx')"><None Include="../../images/model.onnx" Link="model.onnx" CopyToOutputDirectory="PreserveNewest" /><None Include="../../images/NOTICE.md" Link="images-NOTICE.md" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
 </Project>

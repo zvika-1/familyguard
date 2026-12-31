@@ -177,6 +177,28 @@ Check (Online 'crash') 'parent is online after the crash'
 Check (KidDo 'Send @{ Cmd = "login"; UserId = "noa"; Password = "2222" }').Ok 'child without internet signs in'; Check (-not (KidWeb 'https://example.org')) 'she is offline'
 Parent @{ Cmd = 'grant'; UserId = 'noa'; Kind = 'Site'; Value = 'example.org'; Minutes = 15 } | Out-Null; Start-Sleep 5
 Check (KidWeb 'https://example.org') 'one approved site opens for her'; Check (-not (KidWeb 'https://example.com')) 'and nothing else does'
+# הסתרת תמונות: גבר בלי חולצה במטבח, ממאגר COCO הציבורי, ולידו תמונה בלי אנשים
+$pic = 'https://s3.amazonaws.com/images.cocodataset.org'
+curl.exe -s -m 20 --retry 3 -o C:\fgtmp\man.jpg "$pic/train2017/000000056550.jpg"; curl.exe -s -m 20 --retry 3 -o C:\fgtmp\plain.jpg "$pic/val2017/000000397639.jpg"
+Set-Content C:\fgtmp\pics.html '<title>pics</title><body style="margin:40px;background:#fff"><img id=a src=man.jpg style="height:360px"><div style="height:60px"></div><img src=plain.jpg style="height:200px">'
+KidDo 'Send @{ Cmd = "logout" }' | Out-Null
+$r = Parent @{ Cmd = 'saveuser'; User = @{ DisplayName = 'Dan'; Id = 'dan'; Images = 'Modest' } }; Check ($r.Ok) "picture level saved $($r.Error)"
+Check (KidDo 'Send @{ Cmd = "login"; UserId = "dan"; Password = "1111" }').Ok 'child with picture filter signs in'
+$covers = 'Add-Type -Name C -Namespace W -MemberDefinition ''public delegate bool E(IntPtr h, IntPtr p); [DllImport("user32")] public static extern bool EnumWindows(E e, IntPtr p); [DllImport("user32")] public static extern bool IsWindowVisible(IntPtr h); [DllImport("user32", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int n); [DllImport("user32")] public static extern bool GetWindowRect(IntPtr h, int[] r); [DllImport("user32")] public static extern bool GetWindowDisplayAffinity(IntPtr h, out uint a); [DllImport("user32")] public static extern IntPtr WindowFromPoint(long p); [DllImport("user32")] public static extern IntPtr GetAncestor(IntPtr h, int f); [DllImport("user32")] public static extern bool SetProcessDPIAware();''; [void][W.C]::SetProcessDPIAware(); $script:l = @(); $cb = [W.C+E]{ param($h, $p) $s = New-Object Text.StringBuilder 200; [void][W.C]::GetWindowText($h, $s, 200); if ([W.C]::IsWindowVisible($h) -and $s.ToString() -like "Family Guard - *") { $q = New-Object int[] 4; [void][W.C]::GetWindowRect($h, $q); $a = [uint32]0; [void][W.C]::GetWindowDisplayAffinity($h, [ref]$a); $x = [int](($q[0] + $q[2]) / 2); $y = [int](($q[1] + $q[3]) / 2); $u = [W.C]::GetAncestor([W.C]::WindowFromPoint(([long]$y -shl 32) -bor $x), 2); $script:l += "$($q[0]),$($q[1]),$($q[2] - $q[0])x$($q[3] - $q[1]) aff=$a through=$($u -ne $h)" }; $true }; [void][W.C]::EnumWindows($cb, 0); @{ list = $script:l }'
+KidRun 'fg7' $chrome '--no-first-run --no-default-browser-check --start-maximized --user-data-dir=C:\fgtmp\chrome file:///C:/fgtmp/pics.html'
+$k = $null; Check (WaitFor 25 { $script:k = KidDo $covers; @($script:k.list).Count -gt 0 }) 'unsuitable picture is hidden'; "note: covers $($k.list -join ' | ')"
+Shot 'windows-pictures'
+Start-Sleep 4; $k2 = KidDo $covers; "note: covers later $($k2.list -join ' | ')"
+Check (@($k2.list).Count -eq 1 -and "$($k2.list)" -eq "$($k.list)") 'one steady cover, the other picture stays visible'
+Check ("$($k2.list)" -match 'aff=17') 'cover is invisible to our own capture'; Check ("$($k2.list)" -match 'through=True') 'clicks and scrolling pass through the cover'
+Check ("$($k2.list)" -match ',(\d+)x(\d+) ' -and [int]$Matches[2] -ge 355 -and [int]$Matches[2] -le 480) 'cover fits the picture'
+$p = (Parent @{ Cmd = 'view' }).Parent; Check (-not $p.ImageProblem) "picture filter reports it works $($p.ImageProblem)"
+Check (WaitFor 15 { (Parent @{ Cmd = 'view' }).Parent.State.Usage.dan.PSObject.Properties.Value.Images -ge 1 }) 'hidden pictures are counted'
+$app = Get-Process FamilyGuard.App -IncludeUserName | Where-Object UserName -like '*\fgfam' | Select-Object -First 1; $c1 = $app.TotalProcessorTime.TotalSeconds; Start-Sleep 6; $app.Refresh(); $load = [Math]::Round(($app.TotalProcessorTime.TotalSeconds - $c1) / 6 * 100); "note: app cpu on a still page $load% of one core, memory $([Math]::Round($app.WorkingSet64 / 1MB)) MB"; Check ($load -lt 40) 'a still page costs little'
+Check (Parent @{ Cmd = 'grant'; UserId = 'dan'; Kind = 'Images'; Minutes = 15 }).Ok 'parent allows pictures for a while'
+Check (WaitFor 15 { @((KidDo $covers).list).Count -eq 0 }) 'the cover is gone'
+Get-Process chrome -IncludeUserName -ErrorAction SilentlyContinue | Where-Object UserName -like '*\fgfam' | Stop-Process -Force -ErrorAction SilentlyContinue
+
 KidDo 'Send @{ Cmd = "logout" }' | Out-Null; Start-Sleep 4; Check (-not (Filtering)) 'filter is off when nobody needs it'; Check (Online 'logout') 'parent stays online after the child signs out'
 Check (@(Get-NetFirewallRule -DisplayName 'FamilyGuard-Dns-*' -ErrorAction SilentlyContinue).Count -eq 0) 'DNS rules removed on sign out'
 $pol = 'HKLM:\SOFTWARE\Policies\Google\Chrome'; Check ((Get-ItemProperty $pol).DnsOverHttpsMode -eq 'off') 'Chrome uses the computer DNS'

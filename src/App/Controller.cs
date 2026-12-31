@@ -6,7 +6,8 @@ namespace FamilyGuard.App;
 public class Controller
 {
     public IClient Client { get; }
-    public Controller(IClient client) { Client = client; _shield = new(this); }
+    public Controller(IClient client) { Client = client; _shield = new(this); Images = new(this); }
+    public ImageGuard Images { get; }
     MainWindow? _main;
     WidgetWindow? _widget;
     readonly LoginShield _shield;
@@ -43,6 +44,7 @@ public class Controller
             if (st.NeedsLogin) { _main?.Close(); _shield.Show(st); }     // סוגר גם מסך הורים שנשאר פתוח
             else _shield.Hide();
             Widget(st);
+            await Images.Set(st.NeedsLogin ? ImageLevel.Off : st.Images);
         }
         finally { _busy = false; }
     }

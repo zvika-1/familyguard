@@ -100,6 +100,7 @@ function home() {
       <div class="row">${[15, 30, 60].map((m) => btn('approve', `${m} דקות`, 'main', { id: q.Id, m }))}${q.Kind === 'Site' && btn('forever', 'לתמיד', '', { u: q.UserId, site: q.Value, id: q.Id })}${btn('deny', 'דחייה', 'danger', { id: q.Id })}</div></section>`)}
     ${!S.computers.length && h`<section class="card hot"><h2>עוד לא חובר מחשב</h2><p>התקינו את Family Guard במחשב, ואז הוסיפו אותו כאן.</p>${btn('code', 'הוספת מחשב', 'main', { kind: 'device' })}</section>`}
     ${S.computers.filter((c) => c.online && c.problem).map((c) => h`<section class="card hot"><h2 class="bad">סינון האתרים לא פועל ב${c.name}</h2><p>${c.problem}</p></section>`)}
+    ${S.computers.filter((c) => c.online && c.images).map((c) => h`<section class="card hot"><h2 class="bad">הסתרת התמונות לא פועלת ב${c.name}</h2><p>${c.images}</p></section>`)}
     ${S.users.length > 0 && h`<section class="card"><h2>לכל המשפחה</h2>${controls('*', 'כולם')}</section>`}
     ${S.users.map(({ Policy: p, Hash }) => {
       const used = S.usage[p.Id]?.[today] || 0, max = p.DailyMinutes?.[M.dayIndex(p, now)], week = M.daysBack(now.getDay() + 1).reduce((a, d) => a + (S.usage[p.Id]?.[d] || 0), 0), where = S.computers.filter((c) => c.online && c.user.split(', ').includes(p.DisplayName));
@@ -116,7 +117,7 @@ function home() {
 }
 
 function editor() {
-  const src = S.users.find((u) => u.Policy.Id === view.id), p = src ? { ...M.emptyPolicy(), ...src.Policy } : { ...M.emptyPolicy(), Sites: 'Filter', BlockedTopics: [...M.SAFE_TOPICS] }; view.policy = p;
+  const src = S.users.find((u) => u.Policy.Id === view.id), p = src ? { ...M.emptyPolicy(), ...src.Policy } : { ...M.emptyPolicy(), Sites: 'Filter', BlockedTopics: [...M.SAFE_TOPICS], Images: 'Modest' }; view.policy = p;
   const same = (d) => J([p.Hours[d], p.DailyMinutes[d]]) === J([p.Hours[0], p.DailyMinutes[0]]), quota = (Object.keys(p.DailyMinutes).length ? 1 : 0) + (p.WeeklyMinutes ? 2 : 0);
   const pick = (id, label, now, all) => h`<label>${label}<select id="${id}">${all.map(([v, t]) => h`<option value="${v}" ${String(now) === String(v) ? new Html('selected') : ''}>${t}</option>`)}</select></label>`;
   view.lists = { end: p.TimeUpList.map((Exe) => ({ Exe })), hw: p.HomeworkApps.map((Exe) => ({ Exe })), apps: p.Apps.map((a) => ({ Exe: a.Exe, min: a.DailyMinutes ?? '' })) };
@@ -147,6 +148,7 @@ function editor() {
       <label>אתרים מותרים תמיד, אחד בכל שורה<textarea id="yes" dir="ltr" rows="3" placeholder="example.com" autocapitalize="off" autocomplete="off" spellcheck="false">${p.AllowedSites.join('\n')}</textarea></label>
       <label id="nol">אתרים חסומים, אחד בכל שורה<textarea id="no" dir="ltr" rows="3" placeholder="example.com" autocapitalize="off" autocomplete="off" spellcheck="false">${p.BlockedSites.join('\n')}</textarea></label>
       <p class="muted">אתר מותר נפתח גם אם הנושא שלו חסום. האתרים נרשמים בדוח, ושינוי מתחיל לפעול בתוך דקה.</p></div></section>
+    <section class="card"><h2>תמונות</h2>${pick('images', 'מה להסתיר', p.Images, Object.entries(M.IMAGES))}<p class="muted">מכסה תמונות לא מתאימות על המסך, בכל דפדפן ובכל תוכנה. הבדיקה במחשב עצמו: שום תמונה לא נשמרת ולא נשלחת. הבדיקה לא מושלמת: לפעמים תמונה רגילה תוסתר, לפעמים תמונה תחמוק, ותמונה חדשה עלולה להיראות לרגע לפני שהיא מוסתרת.</p></section>
     <section class="card"><h2>תוכנות</h2><p class="muted">בלי מספר דקות התוכנה חסומה לגמרי.</p><div id="l-apps" class="list"></div></section>
     <section class="card"><h2>שיעורי בית</h2><p class="muted">רק התוכנות שתבחרו כאן נפתחות. אחרי שתבחרו, הילד יוכל להיכנס לשיעורי בית בעצמו ולחזור. אם הזמן לא נספר, אפשר להמשיך בשיעורי בית גם כשזמן השימוש נגמר, בתוך שעות הפעילות.</p><div id="l-hw" class="list"></div>
       <label class="check"><input type="checkbox" id="hwnet" ${on(p.HomeworkNoInternet)}>האינטרנט מנותק</label>
@@ -207,7 +209,7 @@ async function save() {
     p.Apps = view.lists.apps.map((a) => ({ Exe: a.Exe, DailyMinutes: M.number(String(a.min), appName(a.Exe), 1440) }));
     Object.assign(p, { HomeworkMode: v('hw').checked, HomeworkApps: view.lists.hw.map((a) => a.Exe), HomeworkNoInternet: v('hwnet').checked, HomeworkCounts: v('hwcount').checked, Theme: v('ptheme').value });
     if (p.HomeworkMode && !p.HomeworkApps.length) throw new Error('שיעורי בית: צריך לבחור לפחות תוכנה אחת');
-    Object.assign(p, { Sites: v('sites').value, SafeSearch: v('safe').checked, SafeYoutube: v('tube').checked, BlockedTopics: [...document.querySelectorAll('[data-topic]:checked')].map((x) => x.dataset.topic), AllowedSites: M.sites(v('yes').value), BlockedSites: M.sites(v('no').value) });
+    Object.assign(p, { Images: v('images').value, Sites: v('sites').value, SafeSearch: v('safe').checked, SafeYoutube: v('tube').checked, BlockedTopics: [...document.querySelectorAll('[data-topic]:checked')].map((x) => x.dataset.topic), AllowedSites: M.sites(v('yes').value), BlockedSites: M.sites(v('no').value) });
     if (p.Sites === 'Only' && !p.AllowedSites.length) throw new Error('אתרים: צריך לכתוב לפחות אתר אחד ברשימת המותרים');
     const shabbat = (on, id) => { if (!v(on).checked) return null; const n = M.number(v(id).value, 'זמני שבת', 1440); if (n === null) throw new Error('זמני שבת: צריך לכתוב כמה דקות'); return n; };
     p.ShabbatBefore = shabbat('sbon', 'sb'); p.ShabbatAfter = shabbat('saon', 'sa');
@@ -233,6 +235,7 @@ async function reports() {
     ${S.users.filter((u) => u.Policy.Role !== 'Parent').map(({ Policy: p }) => { const r = M.report(history, p.Id, days), top = Math.max(60, ...r.perDay.map((x) => x.minutes)); return h`<section class="card"><h2>${p.DisplayName}</h2><p>סה״כ ${M.dur(r.total)}${r.homework > 0 && `, ועוד ${M.dur(r.homework)} שיעורי בית שלא נספרו`}</p>
       <div class="bars" role="img" aria-label="דקות בכל יום">${[...r.perDay].reverse().map((x) => h`<div><span>${Math.round(x.minutes) || ''}</span><i style="height:${Math.round(x.minutes / top * 70)}px"></i><span>${'אבגדהוש'[new Date(x.day + 'T12:00').getDay()]}׳</span></div>`)}</div>
       <div class="list">${r.apps.slice(0, 10).map(([a, m]) => h`<div><bdi>${appName(a)}</bdi><span class="muted">${M.dur(m)}</span></div>`)}</div>
+      ${r.hidden > 0 && h`<p>תמונות שהוסתרו: ${r.hidden}</p>`}
       ${r.sites.length > 0 && h`<h3>אתרים שנפתחו</h3><p dir="ltr">${r.sites.slice(0, 40).join(' · ')}</p>`}
       ${r.blocked.length > 0 && h`<h3>אתרים שנחסמו</h3><p class="muted">גם אתרים שדף אחר ניסה לטעון ברקע, בלי שהילד פתח אותם.</p><div class="list">${r.blocked.slice(0, 20).map(([s, why]) => h`<div class="site"><span><bdi>${s}</bdi> <span class="muted">${why}</span></span>${p.AllowedSites?.includes(s) ? h`<span class="on">מותר</span>` : btn('forever', 'לאשר לתמיד', '', { u: p.Id, site: s })}</div>`)}</div>`}</section>`; })}
     <section class="card"><h2>יומן</h2><div class="list">${log.map((e) => h`<p class="muted">${new Date(e.At).toLocaleString('he-IL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} ${e.pc} · ${e.User}: ${e.Text}</p>`)}</div></section>`, true);

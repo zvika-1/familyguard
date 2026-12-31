@@ -87,7 +87,7 @@ public class MainWindow : BaseWindow
         Set(Col(Title($"{Themes.Current.Icon}שלום {first.DisplayName}"),
             Card(big, sub, limited, bar, net, hw.View, ExitButtons(_c)),
             Card([Text("בקשה מההורים", bold: true), pending, .. RequestForm(_c, 280, () => { }, first)]),
-            Muted("ההורים רואים כמה זמן השתמשת, אילו תוכנות הפעלת, לאילו אתרים נכנסת ומה נחסם."),
+            Muted("ההורים רואים כמה זמן השתמשת, אילו תוכנות הפעלת, לאילו אתרים נכנסת, מה נחסם וכמה תמונות הוסתרו. את התמונות עצמן הם לא רואים."),
             Button("כניסת הורים", ShowLogin)));
 
         _refresh = st =>

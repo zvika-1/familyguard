@@ -77,6 +77,7 @@ public class ParentPanel : DockPanel
         }
 
         if (_v.SiteProblem is { } bad) col.Children.Add(Card(Text("סינון האתרים לא פועל במחשב הזה", "Danger", bold: true), Text(bad)));
+        if (_v.ImageProblem is { } bi) col.Children.Add(Card(Text("הסתרת התמונות לא פועלת במחשב הזה", "Danger", bold: true), Text(bi)));
         col.Children.Add(Card(Text("לכל המשפחה", bold: true), Override("*", now)));
 
         foreach (var u in _v.Users)
@@ -198,6 +199,9 @@ public class ParentPanel : DockPanel
         };
         SiteLayout();
 
+        // תמונות
+        var images = new ComboBox { ItemsSource = new[] { "לא להסתיר", "עירום בלבד", "גם לבוש חושף, כמו בגדי ים (מומלץ)", "גם לבוש צמוד. מסתיר הרבה תמונות רגילות" }, SelectedIndex = (int)u.Images };
+
         var apps = new AppPicker(_v.State, u.Apps, minutes: true);
         var hw = Check("מצב שיעורי בית דלוק תמיד", u.HomeworkMode); var hwNet = Check("האינטרנט מנותק", u.HomeworkNoInternet); var hwCount = Check("הזמן נספר בזמן השימוש היומי והשבועי", u.HomeworkCounts);
         var hwApps = new AppPicker(_v.State, u.HomeworkApps);
@@ -235,6 +239,7 @@ public class ParentPanel : DockPanel
                 (u.Sites, u.SafeSearch, u.SafeYoutube, u.BlockedTopics) = ((SiteMode)sites.SelectedIndex, safe.IsChecked == true, tube.IsChecked == true, topics.Where(t => t.Box.IsChecked == true).Select(t => t.Id).ToList());
                 List<string> Lines(TextBox t) => (t.Text ?? "").Split(['\n', '\r', ',', ' '], StringSplitOptions.RemoveEmptyEntries).ToList();
                 (u.AllowedSites, u.BlockedSites) = (Lines(yes), Lines(no));
+                u.Images = (ImageLevel)images.SelectedIndex;
                 u.HomeworkMode = hw.IsChecked == true;
                 (u.HomeworkApps, u.HomeworkNoInternet, u.HomeworkCounts) = (hwApps.Exes, hwNet.IsChecked == true, hwCount.IsChecked == true);
                 if (u.HomeworkMode && u.HomeworkApps.Count == 0) throw new UserError("שיעורי בית: צריך לבחור לפחות תוכנה אחת");
@@ -258,6 +263,7 @@ public class ParentPanel : DockPanel
                 Muted(Shabbat.Coming(DateTime.Now, _v.City, TimeZoneInfo.Local) + ". את העיר משנים בהגדרות הכלליות. אחרי צאת שבת נפתח גם אם \"שבת\" לא מסומנת כמותרת, ועד אז סגור."), Muted("מותר לכתוב כמה טווחים עם פסיק. החגים מחושבים לפי הלוח העברי, והיום מתחלף בחצות.")),
             Card(Text("מה קורה כשנגמר הזמן", bold: true), Muted("גם מחוץ לשעות הפעילות. \"נעילה עכשיו\" של ההורים נועלת תמיד לגמרי."), end, endBox),
             Card(Text("אתרים", bold: true), sites, siteBox),
+            Card(Text("תמונות", bold: true), images, Muted("בודק את מה שמוצג על המסך, בכל דפדפן ובכל תוכנה, ומכסה תמונות שנראות לא מתאימות. הבדיקה במחשב עצמו: שום תמונה לא נשמרת ולא נשלחת. הבדיקה לא מושלמת: לפעמים תמונה רגילה תוסתר, לפעמים תמונה תחמוק, ותמונה חדשה עלולה להיראות לרגע לפני שהיא מוסתרת.")),
             Card(Text("תוכנות", bold: true), Muted("בלי מספר דקות התוכנה חסומה לגמרי."), apps),
             Card(Text("שיעורי בית", bold: true), Muted("רק התוכנות שתבחרו כאן נפתחות. אחרי שתבחרו, הילד יוכל להיכנס לשיעורי בית בעצמו ולחזור. אם הזמן לא נספר, אפשר להמשיך בשיעורי בית גם כשזמן השימוש נגמר, בתוך שעות הפעילות."), hwApps, hwNet, hwCount, hw),
             del);
@@ -278,6 +284,7 @@ public class ParentPanel : DockPanel
                 p.Children.Add(Row(Text(AppNames.Of(_v.State, a.Key)), Muted(Dur(a.Sum))));
             var seen = use.SelectMany(x => x.Sites).GroupBy(x => x.Key).OrderByDescending(g => g.Sum(x => x.Value)).Take(40).Select(g => g.Key).ToList();
             if (seen.Count > 0) p.Children.Add(Field("אתרים שנפתחו", Ltr(string.Join("  ·  ", seen))));
+            if (use.Sum(x => x.Images) is > 0 and var hid) p.Children.Add(Row(Text("תמונות שהוסתרו"), Muted(hid.ToString())));
             var no = use.SelectMany(x => x.Blocked).DistinctBy(x => x.Key).Take(20).ToList();
             if (no.Count > 0) p.Children.Add(Field("אתרים שנחסמו", Muted("גם אתרים שדף אחר ניסה לטעון ברקע, בלי שהילד פתח אותם.")));
             foreach (var x in no)

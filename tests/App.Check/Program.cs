@@ -25,6 +25,9 @@ void Type(Window w, params string[] t) { var b = All<TextBox>(w).ToList(); for (
 void Expect(bool ok, string what) { Console.WriteLine((ok ? "ok   " : "FAIL ") + what); if (!ok) Environment.ExitCode = 1; }
 bool Has(Window w, string t) => All<TextBlock>(w).Any(x => x.IsEffectivelyVisible && (x.Text ?? "").Contains(t));
 
+// מסך ומודל מדומים להסתרת תמונות, מההתחלה: הם נטענים פעם אחת
+var eyes = new FakeEyes { Clean = true }; ImageGuard.OpenEyes = () => eyes; ImageGuard.LoadModel = () => new FakeModel();
+
 // הגדרה ראשונה
 var c0 = new DemoClient("Aba", true, false); var k0 = new Controller(c0); var w = new MainWindow(k0); w.Show();
 w.OnStatus(c0.Send(new() { Cmd = "status" }).Result);
@@ -93,7 +96,7 @@ Shot(p, "7-user");
 var hb = All<TextBox>(p).First(x => (x.Watermark ?? "").StartsWith("09:00"));
 hb.Text = "18-15"; Click(p, "שמירה"); Expect(Has(p, "שעת הסיום"), "שעות שגויות נדחות");
 hb.Text = "9-19";
-Choose("חסימה לפי נושאים ורשימות"); CheckBox Tick(string s) => All<CheckBox>(p).First(x => x.IsEffectivelyVisible && x.Content is TextBlock t && t.Text == s);
+Choose("גם לבוש צמוד. מסתיר הרבה תמונות רגילות"); Choose("חסימה לפי נושאים ורשימות"); CheckBox Tick(string s) => All<CheckBox>(p).First(x => x.IsEffectivelyVisible && x.Content is TextBlock t && t.Text == s);
 Expect(Tick("הימורים").IsChecked == true && Tick("משחקים").IsChecked == false, "הדלקה ראשונה מסמנת את המומלצים"); Tick("משחקים").IsChecked = true; var lists = All<TextBox>(p).Where(x => x.AcceptsReturn && x.IsEffectivelyVisible).ToList(); lists[0].Text = "chess.com\nhttps://www.poki.com/he"; lists[1].Text = "bla"; Click(p, "שמירה"); Expect(Has(p, "לא נראה כמו כתובת"), "אתר שגוי נדחה"); p.Height = 2300; Shot(p, "7-sites"); p.Height = 1500;
 lists = All<TextBox>(p).Where(x => x.AcceptsReturn && x.IsEffectivelyVisible).ToList(); lists[1].Text = "bad.com";
 void Choose(string option) { var x = All<ComboBox>(p).First(b => b.ItemsSource!.Cast<string>().Contains(option)); x.SelectedIndex = x.ItemsSource!.Cast<string>().ToList().IndexOf(option); Pump(); }
@@ -105,10 +108,12 @@ void Pick2(AppPicker l, string name) { if (l.GetVisualDescendants().OfType<Check
 Click(p, "שמירה"); Expect(Has(p, "לפחות תוכנה אחת"), "רשימה ריקה נדחית"); Pick2(List(0), "וורד (Word)"); Pick2(List(0), "מחשבון"); Shot(p, "7-picker"); Press(List(0), "סגירת הרשימה"); Pick2(List(1), "Super Game"); Press(List(1), "סגירת הרשימה");
 All<CheckBox>(p).First(x => x.Content is TextBlock t && t.Text!.Contains("לפני כניסת שבת")).IsChecked = true; All<CheckBox>(p).First(x => x.Content is TextBlock t && t.Text!.Contains("הזמן נספר")).IsChecked = false;
 p.Height = 700; Pump(); var bar = All<Button>(p).First(b => b.Content is "שמירה"); Expect(bar.TranslatePoint(new(0, bar.Bounds.Height), p) is { Y: > 500 and <= 700 }, "כפתור השמירה צף למטה"); Shot(p, "7-savebar"); p.Height = 2300; Pump(); Shot(p, "7-user-full"); p.Height = 1500; Click(p, "שמירה");
-var sv = c.ByName("דן"); Expect(sv.TimeUp == TimeUp.Limit && sv.TimeUpList.SequenceEqual(["winword.exe", "calculatorapp.exe"]) && sv.Apps.Any(a => a.Exe == "game.exe") && sv.Apps.First(a => a.Exe == "roblox.exe").DailyMinutes == 45 && sv is { ShabbatBefore: 30, ShabbatAfter: null, HomeworkCounts: false } && sv.Sites == SiteMode.Filter && sv.BlockedTopics.Contains("games") && sv.AllowedSites.SequenceEqual(["chess.com", "poki.com"]) && sv.BlockedSites.SequenceEqual(["bad.com"]) && sv.WeeklyMinutes == 720 && sv.DailyMinutes.Count >= 6, "זמן וסיום נשמרו");
+var sv = c.ByName("דן"); Expect(sv.TimeUp == TimeUp.Limit && sv.TimeUpList.SequenceEqual(["winword.exe", "calculatorapp.exe"]) && sv.Apps.Any(a => a.Exe == "game.exe") && sv.Apps.First(a => a.Exe == "roblox.exe").DailyMinutes == 45 && sv is { ShabbatBefore: 30, ShabbatAfter: null, HomeworkCounts: false } && sv.Images == ImageLevel.Strict && sv.Sites == SiteMode.Filter && sv.BlockedTopics.Contains("games") && sv.AllowedSites.SequenceEqual(["chess.com", "poki.com"]) && sv.BlockedSites.SequenceEqual(["bad.com"]) && sv.WeeklyMinutes == 720 && sv.DailyMinutes.Count >= 6, "זמן וסיום נשמרו");
 Expect(c.ByName("דן").Hours[4][0] == new TimeRange(540, 1140), "שעות נשמרו");
 
 // אתרים בדוח, ורשת עם נטפרי
+c.Family.AddImages(c.ByName("דן"), 7, DateTimeOffset.Now); Click(p, "דוחות"); Click(p, "רענון"); Expect(Has(p, "תמונות שהוסתרו") && Has(p, "7"), "תמונות בדוח");
+c.Family.AddRequest(c.ByName("דן"), GrantKind.Images, "https://example.com/pic/1", "בחלון: טבע", DateTimeOffset.Now); Click(p, "המשפחה"); Click(p, "רענון"); Shot(p, "4-image-request"); Expect(Has(p, "הצגת תמונות") && Has(p, "example.com/pic/1") && Has(p, "בחלון: טבע"), "בקשה להציג תמונה, עם הקישור"); c.Family.State.Requests.RemoveAll(r => r.Kind == GrantKind.Images);
 c.Family.AddSite(new(sv.Id, "ynet.co.il", null), DateTimeOffset.Now); c.Family.AddSite(new(sv.Id, "roblox.com", "משחקים"), DateTimeOffset.Now); Click(p, "דוחות"); Click(p, "רענון"); Shot(p, "6-reports-sites");
 Expect(Has(p, "ynet.co.il") && Has(p, "roblox.com"), "אתרים בדוח"); Click(p, "לאשר לתמיד"); Expect(c.ByName("דן").AllowedSites.Contains("roblox.com") && Has(p, "מותר מעכשיו"), "אישור מהדוח");
 c.Family.AddRequest(c.ByName("דן"), GrantKind.Site, "https://www.coolgame.io/play?x=1", "", DateTimeOffset.Now); c.Problem = "יציאה 53 תפוסה"; Click(p, "המשפחה"); Click(p, "רענון"); Shot(p, "4-site-request"); Expect(Has(p, "יציאה 53") && Has(p, "coolgame.io"), "בקשת אתר ותקלת סינון מוצגות"); Click(p, "לתמיד"); Expect(c.ByName("דן").AllowedSites.Contains("coolgame.io") && c.Family.State.Requests.All(r => r.Kind != GrantKind.Site), "אתר אושר לתמיד"); c.Problem = null;
@@ -141,10 +146,34 @@ Expect(S() is { NeedsLogin: false, Internet: false } && S().Limited!.Contains("�
 Status Hit() => new() { BlockedSites = [new("roblox.com", "משחקים")] }; Controller.FrontTitle = () => "חדשות - Chrome"; Expect(k.BlockedSite(Hit()) is null, "חסימה ברקע: בלי הודעה");
 c.Family.State.Requests.Clear(); Controller.FrontTitle = () => "www.roblox.com - Google Chrome"; var bt = k.BlockedSite(Hit())!; Shot(bt, "9-blocked"); Click(bt, "נחסם בטעות?"); Expect(Has(bt, "הבקשה נשלחה") && c.Family.State.Requests.Single() is { Kind: GrantKind.Site, Value: "roblox.com" }, "בקשה מהודעת החסימה"); Expect(k.BlockedSite(Hit()) is null, "לא מודיעים שוב ושוב"); bt.Close();
 
+// הסתרת תמונות: מסך מדומה, מודל מדומה, והחלונות האמיתיים
+eyes.Clean = false; c.Family.State.Requests.Clear();
+void Until(Func<bool> ok) { for (int i = 0; i < 100 && !ok(); i++) { Thread.Sleep(50); Pump(); } }
+var ig = k.Images; await ig.Set(ImageLevel.Modest); Until(() => ig.Windows.Any(x => x.IsVisible)); var pc = ig.Windows.FirstOrDefault(x => x.IsVisible);
+Expect(pc is not null && pc.At is { X: <= 200, Y: <= 100, Right: >= 520, Bottom: >= 340 } && pc.At.W < 360, $"התמונה כוסתה כולה {ig.Problem}"); Shot(pc!, "9-picture-hidden");
+ImageGuard.ReportEvery = default; int was = c.ByName("דן") is var dd ? c.Family.State.Usage[dd.Id].Values.Sum(x => x.Images) : 0; await ig.Set(ImageLevel.Modest); Expect(c.Family.State.Usage[dd.Id].Values.Sum(x => x.Images) == was + 1, "התמונה נספרה בדוח");
+var it = ig.Toast(); it.Show(); Shot(it, "9-picture-toast"); Click(it, "הוסתרה בטעות?"); Expect(Has(it, "הבקשה נשלחה") && c.Family.State.Requests.Single().Kind == GrantKind.Images, "בקשה מהודעת ההסתרה"); it.Close(); c.Family.State.Requests.Clear();
+eyes.Clean = true; Until(() => ig.Windows.All(x => !x.IsVisible)); Expect(ig.Windows.All(x => !x.IsVisible), "הכיסוי ירד כשהתמונה נעלמה"); eyes.Clean = false; Until(() => ig.Windows.Any(x => x.IsVisible)); await ig.Set(ImageLevel.Off); Pump(); Expect(ig.Windows.All(x => !x.IsVisible), "כשהסינון כבוי אין כיסויים");
+
 var to = new ToastWindow("נשארו 5 דקות. כדאי לשמור את העבודה"); to.Show(); Shot(to, "9-toast");
 Environment.Exit(Environment.ExitCode);
 
 class FakeNet(Func<string, byte[]> reply) : HttpMessageHandler
 {
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage r, CancellationToken ct) => Task.FromResult(new HttpResponseMessage { Content = new ByteArrayContent(reply(r.RequestUri!.ToString())) });
+}
+
+class FakeModel : FamilyGuard.Images.IImageModel
+{
+    public List<FamilyGuard.Images.Hit> Find(FamilyGuard.Images.Frame f, FamilyGuard.Images.Box a, double scale) => f.Px[(200 * f.W + 300) * 4] == 255 ? [] : [new(FamilyGuard.Images.Parts.Belly, 0.9f, new(300, 200, 40, 40))];
+}
+class FakeEyes : IEyes
+{
+    public volatile bool Clean;
+    public IReadOnlyList<(FamilyGuard.Images.Box At, FamilyGuard.Images.Frame Frame)> Look()
+    {
+        var f = new FamilyGuard.Images.Frame(1280, 720); Array.Fill(f.Px, (byte)255);
+        if (!Clean) for (int y = 100; y < 340; y++) for (int x = 200; x < 520; x++) f.Px[(y * f.W + x) * 4] = (byte)((x * 7 + y * 13) % 200);
+        return [(new(0, 0, 1280, 720), f)];
+    }
 }

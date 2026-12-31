@@ -1,6 +1,8 @@
 // לוגיקה בלי מסך ובלי רשת. המבנה זהה למה שהמחשב שומר (src/Core/Models.cs)
 export const DAYS = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
-export const KINDS = { Time: 'עוד זמן', App: 'תוכנה', Internet: 'אינטרנט', Site: 'אתר' };
+export const KINDS = { Time: 'עוד זמן', App: 'תוכנה', Internet: 'אינטרנט', Site: 'אתר', Images: 'הצגת תמונות' };
+// אותן רמות כמו ImageLevel ב-src/Core/Models.cs
+export const IMAGES = { Off: 'לא להסתיר', Nudity: 'עירום בלבד', Modest: 'גם לבוש חושף, כמו בגדי ים (מומלץ)', Strict: 'גם לבוש צמוד. מסתיר הרבה תמונות רגילות' };
 // אותם נושאים כמו ב-src/Core/Topics.cs
 export const TOPICS = { adult: 'תוכן למבוגרים', gambling: 'הימורים', drugs: 'סמים ואלכוהול', dating: 'היכרויות', piracy: 'הורדות פיראטיות', social: 'רשתות חברתיות', video: 'וידאו וסרטים', games: 'משחקים', chat: 'צ׳אט ושיחות', ai: 'בינה מלאכותית', news: 'חדשות', shopping: 'קניות' };
 export const SAFE_TOPICS = ['adult', 'gambling', 'drugs', 'dating', 'piracy'];
@@ -99,12 +101,12 @@ export function read(fam, now = Date.now()) {
     requests: vals(L.requests).map(([, v]) => v).sort((a, b) => Date.parse(a.At) - Date.parse(b.At)),
     grants: vals(L.grants).map(([, v]) => v).filter(future),
     pause: over('pause'), lock: over('lock'), nonet: over('nonet'), usage,
-    computers: Object.entries(fam?.devices || {}).map(([id, d]) => { const s = parse(L.status?.[id]) || {}; return { id, name: d.name, user: s.User || '', net: s.Network || null, problem: s.SiteProblem || '', at: s.At ? Date.parse(s.At) : 0, online: !!s.At && now - Date.parse(s.At) < 150000 }; }),
+    computers: Object.entries(fam?.devices || {}).map(([id, d]) => { const s = parse(L.status?.[id]) || {}; return { id, name: d.name, user: s.User || '', net: s.Network || null, problem: s.SiteProblem || '', images: s.ImageProblem || '', at: s.At ? Date.parse(s.At) : 0, online: !!s.At && now - Date.parse(s.At) < 150000 }; }),
     parents: Object.entries(fam?.parents || {}).map(([id, p]) => ({ id, email: p.email })),
   };
 }
 
-export const emptyPolicy = () => ({ Id: newId(), DisplayName: '', Role: 'Child', Enabled: true, Theme: 'clean', Hours: {}, DailyMinutes: {}, WeeklyMinutes: null, InternetEnabled: true, Sites: 'Off', BlockedTopics: [], BlockedSites: [], AllowedSites: [], SafeSearch: true, SafeYoutube: true, Apps: [], HomeworkMode: false, HomeworkApps: [], HomeworkNoInternet: false, HomeworkCounts: true, ShabbatBefore: null, ShabbatAfter: null, HolidaysLikeShabbat: true, TimeUp: 'Lock', TimeUpNoInternet: true, TimeUpApps: 'All', TimeUpList: [] });
+export const emptyPolicy = () => ({ Id: newId(), DisplayName: '', Role: 'Child', Enabled: true, Theme: 'clean', Hours: {}, DailyMinutes: {}, WeeklyMinutes: null, InternetEnabled: true, Sites: 'Off', BlockedTopics: [], BlockedSites: [], AllowedSites: [], SafeSearch: true, SafeYoutube: true, Images: 'Off', Apps: [], HomeworkMode: false, HomeworkApps: [], HomeworkNoInternet: false, HomeworkCounts: true, ShabbatBefore: null, ShabbatAfter: null, HolidaysLikeShabbat: true, TimeUp: 'Lock', TimeUpNoInternet: true, TimeUpApps: 'All', TimeUpList: [] });
 export const grant = (UserId, minutes, Kind = 'Time', Value = '') => ({ Id: newId(), UserId, Kind, Value, Until: new Date(Date.now() + minutes * 60000).toISOString() });
 export const override = (UserId, minutes) => ({ UserId, Until: new Date(Date.now() + minutes * 60000).toISOString() });
 
@@ -112,8 +114,8 @@ export const override = (UserId, minutes) => ({ UserId, Until: new Date(Date.now
 export function report(history, userId, days) {
   let homework = 0;
   const perDay = days.map((d) => { let m = 0; for (const v of Object.values(history?.[d]?.[userId] || {})) { m += parse(v)?.Minutes || 0; homework += parse(v)?.Homework || 0; } return { day: d, minutes: m }; });
-  const apps = {}, seen = {}, blocked = {};
-  for (const d of days) for (const x of Object.values(history?.[d]?.[userId] || {})) { const v = parse(x); for (const [s, n] of Object.entries(v?.Sites || {})) seen[s] = (seen[s] || 0) + n; Object.assign(blocked, v?.Blocked); }
+  const apps = {}, seen = {}, blocked = {}; let hidden = 0;
+  for (const d of days) for (const x of Object.values(history?.[d]?.[userId] || {})) { const v = parse(x); for (const [s, n] of Object.entries(v?.Sites || {})) seen[s] = (seen[s] || 0) + n; Object.assign(blocked, v?.Blocked); hidden += v?.Images || 0; }
   for (const d of days) for (const v of Object.values(history?.[d]?.[userId] || {})) for (const [a, m] of Object.entries(parse(v)?.Apps || {})) apps[a] = (apps[a] || 0) + m;
-  return { perDay, homework, sites: Object.entries(seen).sort((a, b) => b[1] - a[1]).map(([s]) => s), blocked: Object.entries(blocked), total: perDay.reduce((s, x) => s + x.minutes, 0), apps: Object.entries(apps).sort((a, b) => b[1] - a[1]) };
+  return { perDay, homework, hidden, sites: Object.entries(seen).sort((a, b) => b[1] - a[1]).map(([s]) => s), blocked: Object.entries(blocked), total: perDay.reduce((s, x) => s + x.minutes, 0), apps: Object.entries(apps).sort((a, b) => b[1] - a[1]) };
 }

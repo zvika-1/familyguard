@@ -95,17 +95,17 @@ public static class Ui
     {
         // אתרים שנחסמו בדקות האחרונות: לחיצה ממלאת את הבקשה
         var recent = new WrapPanel { MaxWidth = width, IsVisible = false };
-        var kind = new ComboBox { ItemsSource = new[] { "עוד זמן מחשב", "אתר", "תוכנה", "אינטרנט" }, SelectedIndex = 0, Width = width };
+        var kind = new ComboBox { ItemsSource = new[] { "עוד זמן מחשב", "אתר", "תוכנה", "אינטרנט" }.Concat(st?.HidesImages == true ? ["הצגת תמונות"] : []).ToList(), SelectedIndex = 0, Width = width };
         var mins = new ComboBox { ItemsSource = new[] { "15 דקות", "30 דקות", "שעה" }, SelectedIndex = 1, Width = width };
         var what = Input("", width); what.FlowDirection = FlowDirection.LeftToRight; what.IsVisible = false;
         foreach (var b in st?.BlockedSites ?? []) { var x = Button(b.Site, () => what.Text = b.Site); x.Margin = new(0, 2, 6, 2); ToolTip.SetTip(x, b.Reason); recent.Children.Add(x); }
-        kind.SelectionChanged += (_, _) => { recent.IsVisible = kind.SelectedIndex == 1 && recent.Children.Count > 0; what.IsVisible = kind.SelectedIndex is 1 or 2; what.Watermark = kind.SelectedIndex == 1 ? "www.example.com" : "game.exe"; };
+        kind.SelectionChanged += (_, _) => { recent.IsVisible = kind.SelectedIndex == 1 && recent.Children.Count > 0; what.IsVisible = kind.SelectedIndex is 1 or 2 or 4; what.Watermark = kind.SelectedIndex switch { 1 => "www.example.com", 2 => "game.exe", _ => "קישור לתמונה (לא חובה)" }; };
         var why = Input("למה צריך? (לא חובה)", width); var err = Text("", "Danger", "SmallSize"); err.MaxWidth = width;
         return [kind, recent, what, mins, why, err, Button("שליחת בקשה", async () =>
         {
-            if (what.IsVisible && string.IsNullOrWhiteSpace(what.Text)) { err.Text = kind.SelectedIndex == 1 ? "צריך לכתוב איזה אתר" : "צריך לכתוב איזו תוכנה"; return; }
-            var r = await c.Client.Send(new() { Cmd = "request", Text = why.Text, Minutes = new[] { 15, 30, 60 }[mins.SelectedIndex], Value = what.IsVisible ? what.Text!.Trim() : "",
-                Kind = kind.SelectedIndex switch { 0 => GrantKind.Time, 1 => GrantKind.Site, 2 => GrantKind.App, _ => GrantKind.Internet } });
+            if (kind.SelectedIndex is 1 or 2 && string.IsNullOrWhiteSpace(what.Text)) { err.Text = kind.SelectedIndex == 1 ? "צריך לכתוב איזה אתר" : "צריך לכתוב איזו תוכנה"; return; }
+            var r = await c.Client.Send(new() { Cmd = "request", Text = why.Text, Minutes = new[] { 15, 30, 60 }[mins.SelectedIndex], Value = what.IsVisible ? (what.Text ?? "").Trim() : "",
+                Kind = kind.SelectedIndex switch { 0 => GrantKind.Time, 1 => GrantKind.Site, 2 => GrantKind.App, 4 => GrantKind.Images, _ => GrantKind.Internet } });
             err.Text = r.Error; if (!r.Ok) return;
             why.Text = what.Text = ""; sent(); await c.Poll();
         }, Look.Primary)];

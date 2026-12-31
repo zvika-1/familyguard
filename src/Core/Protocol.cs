@@ -46,6 +46,9 @@ public class Status
     public bool SitesOnly { get; set; }
     /// <summary>אתרים שנחסמו ממש עכשיו, מהאחרון לראשון.</summary>
     public List<BlockedSite> BlockedSites { get; set; } = new();
+    /// <summary>הסתרת תמונות: מה המסך צריך להפעיל עכשיו. HidesImages: מוגדר לילד, גם אם פתוח לרגע.</summary>
+    public ImageLevel Images { get; set; }
+    public bool HidesImages { get; set; }
     /// <summary>מצב שיעורי בית, במילים. null = כבוי.</summary>
     public string? Homework { get; set; }
     /// <summary>אף אחד לא נכנס: מציגים את מסך הכניסה מעל הכול.</summary>
@@ -72,6 +75,7 @@ public class ParentView
     public List<NetworkMark> Networks { get; set; } = new();
     public NetworkInfo? Network { get; set; }
     public string? SiteProblem { get; set; }
+    public string? ImageProblem { get; set; }
     /// <summary>משתמשים שכבר יש להם סיסמה.</summary>
     public List<string> WithPassword { get; set; } = new();
     /// <summary>חשבון ה-Windows הנוכחי הוא מנהל: ילד שמשתמש בו יכול לעקוף את התוכנה.</summary>

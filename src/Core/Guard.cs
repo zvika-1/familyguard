@@ -17,6 +17,8 @@ public class Guard(Family family, IPlatform os, Action saveConfig, Action saveSt
         public bool Limited, Homework;
         /// <summary>מה הופעל עכשיו בסינון האתרים. null = כלום.</summary>
         public string? SitesKey; public DateTimeOffset SitesRetry;
+        /// <summary>מתי המסך דיווח שהסתרת התמונות פועלת, ומה הוא אמר.</summary>
+        public DateTimeOffset ImagesSeen, ImagesSince; public string? ImagesText;
         public readonly List<(BlockedSite Site, DateTimeOffset At)> Blocked = new();
         public readonly List<string> Notices = new();
         public readonly Dictionary<string, DateTimeOffset> AppNotice = new();
@@ -66,7 +68,7 @@ public class Guard(Family family, IPlatform os, Action saveConfig, Action saveSt
             // התנתקו מ-Windows או החליפו חשבון: לא נשארים מחוברים ברקע
             foreach (var id in _live.Keys.Except(sessions.Select(s => s.Id)).ToList())
             { SignOut(_live[id], null, "יציאה מ-Windows", now); SetSites(_live[id], null, now); _live.Remove(id); }
-            Try("sites", () => CollectSites(now));
+            Try("sites", () => CollectSites(now)); Try("images", () => CheckImages(sessions, now));
             foreach (var s in sessions) Try("session", () => TickSession(s, now, elapsed));
             if (now - _lastPrune > TimeSpan.FromHours(6) || now < _lastPrune) { family.Prune(now); _lastPrune = now; }
             if (now - _lastSave > TimeSpan.FromMinutes(1) || now < _lastSave) { saveState(); _lastSave = now; }
@@ -159,6 +161,22 @@ public class Guard(Family family, IPlatform os, Action saveConfig, Action saveSt
         foreach (var l in _live.Values) l.Blocked.RemoveAll(b => now - b.At > TimeSpan.FromMinutes(10) || now < b.At);
     }
 
+    /// <summary>המסך הוא שמסתיר תמונות. לא דיווח שהוא עושה את זה? ההורים צריכים לדעת.</summary>
+    void CheckImages(IReadOnlyList<Session> sessions, DateTimeOffset now)
+    {
+        string? bad = null;
+        foreach (var s in sessions)
+        {
+            if (!_live.TryGetValue(s.Id, out var l)) continue;
+            if (s.Locked || !_displayOn || Active(l, UserOf(l)) is not { } u || PolicyEngine.Images(u, family.State, now) == ImageLevel.Off) { l.ImagesSince = default; l.ImagesText = null; continue; }
+            if (l.ImagesSince == default || l.ImagesSince > now) l.ImagesSince = now;
+            var last = l.ImagesSeen > l.ImagesSince ? l.ImagesSeen : l.ImagesSince;
+            bad ??= l.ImagesText ?? (now - last > TimeSpan.FromSeconds(60) ? "הבדיקה הפסיקה לדווח. נסו להפעיל מחדש את המחשב" : null);
+        }
+        if (bad != ImageProblem && (ImageProblem = bad) is not null) family.Audit("מערכת", "הסתרת התמונות לא פועלת: " + bad, now);
+    }
+    public string? ImageProblem { get; private set; }
+
     public NetworkInfo? Network => os.Network;
     public string? SiteProblem => os.SiteProblem;
 
@@ -240,6 +258,10 @@ public class Guard(Family family, IPlatform os, Action saveConfig, Action saveSt
                 }
                 family.AddRequest(me, r.Kind, r.Value ?? "", r.Text ?? "", now, r.Minutes);
                 saveState(); return new();
+            case "images":                          // המסך מדווח: הבדיקה פועלת, כמה הוסתרו, ומה התקלה אם יש
+                if (me is null || PolicyEngine.Images(me, family.State, now) == ImageLevel.Off) return new();
+                (live.ImagesSeen, live.ImagesText) = (now, string.IsNullOrWhiteSpace(r.Text) ? null : r.Text.Trim()[..Math.Min(200, r.Text.Trim().Length)]);
+                family.AddImages(me, r.Minutes, now); return new();
             case "homework":                        // מעבר לשיעורי בית ובחזרה, בלי לצאת
                 if (me is not { CanChooseHomework: true }) throw new UserError("ההורים עוד לא בחרו תוכנות לשיעורי בית");
                 if (r.On == live.Homework) return new();
@@ -341,6 +363,7 @@ public class Guard(Family family, IPlatform os, Action saveConfig, Action saveSt
         st.Limited = d.Limited ? family.TimeUpText(me) : null;
         if (me is { HomeworkMode: true, Role: not Role.Parent } && d is { Paused: false, Limited: false }) st.Homework = "מצב שיעורי בית" + (me.HomeworkCounts ? "" : ". הזמן לא נספר");
         st.UsedToday = family.UsedToday(me, now);
+        (st.Images, st.HidesImages) = (PolicyEngine.Images(me, family.State, now), me.Role != Role.Parent && me.Images != ImageLevel.Off);
         st.RequestPending = family.State.Requests.Any(q => q.UserId == me.Id);
         return st;
     }
@@ -348,7 +371,7 @@ public class Guard(Family family, IPlatform os, Action saveConfig, Action saveSt
     ParentView ViewOf(bool admin) => Json.From<ParentView>(Json.To(new ParentView
     {
         Users = family.Config.Users, WarnMinutes = family.Config.WarnMinutes, State = family.State,
-        SignOutOnAway = family.Config.SignOutOnAway, City = family.Config.City, Networks = family.Config.Networks, Network = os.Network, SiteProblem = os.SiteProblem, WithPassword = family.Config.UserHashes.Keys.ToList(), WindowsIsAdmin = admin, Cloud = Cloud?.Info
+        SignOutOnAway = family.Config.SignOutOnAway, City = family.Config.City, Networks = family.Config.Networks, Network = os.Network, SiteProblem = os.SiteProblem, ImageProblem = ImageProblem, WithPassword = family.Config.UserHashes.Keys.ToList(), WindowsIsAdmin = admin, Cloud = Cloud?.Info
     }));                                            // עותק, כדי שהשליחה לא תתנגש עם הניטור
 
     /// <summary>ההורים פתחו את ההגדרות: כדאי לסרוק שוב את התוכנות המותקנות.</summary>

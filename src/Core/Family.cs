@@ -99,14 +99,19 @@ public class Family(FamilyConfig config, FamilyState state)
         Audit(u.DisplayName, $"אושר: {KindName(kind)} {(kind == GrantKind.App ? AppName(value) : value)} ל-{minutes} דקות", now);
     }
 
+    /// <summary>הקישור המלא, רק אם הוא באמת קישור לדף.</summary>
+    static string LinkOf(string value) =>
+        value.Contains('/') && Uri.TryCreate(value.Contains("://") ? value : "https://" + value, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" && uri.PathAndQuery.Length > 1 ? Cut(uri.AbsoluteUri, 500) : "";
+
     public void AddRequest(UserPolicy u, GrantKind kind, string value, string reason, DateTimeOffset now, int minutes = 0)
     {
         var link = "";
         if (kind == GrantKind.Site)
         {
-            if (value.Contains('/') && Uri.TryCreate(value.Contains("://") ? value : "https://" + value, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" && uri.PathAndQuery.Length > 1) link = Cut(uri.AbsoluteUri, 500);
+            link = LinkOf(value);
             value = CheckSite(value);
         }
+        else if (kind == GrantKind.Images) (link, value) = (LinkOf(value), "");
         State.Requests.RemoveAll(r => r.UserId == u.Id && r.Kind == kind);   // בקשה אחת פתוחה מכל סוג
         State.Requests.Add(new()
         {
@@ -154,6 +159,8 @@ public class Family(FamilyConfig config, FamilyState state)
 
     /// <summary>הרשת כבר מסוננת, ולכן לא בודקים שוב את מה שהספק חוסם ממילא.</summary>
     public bool Filtered(NetworkInfo? n) => n is not null && (Config.Networks.FirstOrDefault(m => m.Id == n.Id) is { } mark ? mark.Provider != "" && !mark.FilterToo : n.Detected != "");
+
+    public void AddImages(UserPolicy u, int count, DateTimeOffset now) => Today(u, now).Images += Math.Clamp(count, 0, 1000);
 
     public void AddSite(SiteHit h, DateTimeOffset now)
     {
@@ -246,7 +253,7 @@ public class Family(FamilyConfig config, FamilyState state)
     }
 
     public static string KindName(GrantKind k) => k switch
-    { GrantKind.Time => "תוספת זמן", GrantKind.App => "תוכנה", GrantKind.Site => "אתר", _ => "אינטרנט" };
+    { GrantKind.Time => "תוספת זמן", GrantKind.App => "תוכנה", GrantKind.Site => "אתר", GrantKind.Images => "הצגת תמונות", _ => "אינטרנט" };
     /// <summary>מה הילד רואה כשנגמר הזמן והוא נשאר מחובר.</summary>
     public string TimeUpText(UserPolicy u)
     {

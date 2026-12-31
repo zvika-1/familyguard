@@ -1,7 +1,9 @@
 namespace FamilyGuard.Core;
 
 public enum Role { Child, Guest, Parent }
-public enum GrantKind { Time, App, Internet, Site }
+public enum GrantKind { Time, App, Internet, Site, Images }
+/// <summary>הסתרת תמונות על המסך: בלי, עירום, גם לבוש חושף, או גם לבוש צמוד.</summary>
+public enum ImageLevel { Off, Nudity, Modest, Strict }
 /// <summary>כשנגמר הזמן: חוזרים למסך הכניסה, או נשארים מחוברים עם הגבלות.</summary>
 public enum TimeUp { Lock, Limit }
 /// <summary>אילו תוכנות נפתחות אחרי שנגמר הזמן: כולן, רק הרשימה (לבנה), או כולן חוץ מהרשימה (שחורה).</summary>
@@ -55,7 +57,9 @@ public class UserPolicy
     public bool SafeSearch { get; set; } = true;
     public bool SafeYoutube { get; set; } = true;
     /// <summary>ההגדרה שמוצעת למשתמש חדש.</summary>
-    public UserPolicy WithSites() { (Sites, BlockedTopics) = (SiteMode.Filter, [.. Topics.Default]); return this; }
+    public UserPolicy WithSites() { (Sites, BlockedTopics, Images) = (SiteMode.Filter, [.. Topics.Default], ImageLevel.Modest); return this; }
+    /// <summary>הסתרת תמונות על המסך, בכל תוכנה ובכל דפדפן.</summary>
+    public ImageLevel Images { get; set; }
     public List<AppRule> Apps { get; set; } = new();
 
     /// <summary>מצב שיעורי בית: רק התוכנות שברשימה מותרות.</summary>
@@ -136,11 +140,13 @@ public class DayUsage
     /// <summary>אתרים שנפתחו ← כמה פעמים. אתרים שנחסמו ← למה.</summary>
     public Dictionary<string, int> Sites { get; set; } = new();
     public Dictionary<string, string> Blocked { get; set; } = new();
+    /// <summary>כמה תמונות הוסתרו. התמונות עצמן לא נשמרות.</summary>
+    public int Images { get; set; }
     /// <summary>בלי האתרים: מה שכל המחשבים והטלפונים מקבלים בכל דקה. האתרים נשמרים רק בהיסטוריה.</summary>
-    public DayUsage WithoutSites() => new() { Minutes = Minutes, Homework = Homework, Apps = Apps };
+    public DayUsage WithoutSites() => new() { Minutes = Minutes, Homework = Homework, Apps = Apps, Images = Images };
     public static DayUsage Sum(DayUsage a, DayUsage b)
     {
-        var r = new DayUsage { Minutes = a.Minutes + b.Minutes, Homework = a.Homework + b.Homework };
+        var r = new DayUsage { Minutes = a.Minutes + b.Minutes, Homework = a.Homework + b.Homework, Images = a.Images + b.Images };
         foreach (var x in a.Apps.Concat(b.Apps)) r.Apps[x.Key] = r.Apps.GetValueOrDefault(x.Key) + x.Value;
         foreach (var x in a.Sites.Concat(b.Sites)) r.Sites[x.Key] = r.Sites.GetValueOrDefault(x.Key) + x.Value;
         foreach (var x in a.Blocked.Concat(b.Blocked)) r.Blocked[x.Key] = x.Value;

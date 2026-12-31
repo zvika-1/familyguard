@@ -17,6 +17,10 @@ public static class PolicyEngine
 
     public static IEnumerable<string> GrantedSites(FamilyState s, string user, DateTimeOffset now) => ActiveGrants(s, user, GrantKind.Site, now).Select(g => g.Value);
 
+    /// <summary>איזו רמה של הסתרת תמונות חלה עכשיו.</summary>
+    public static ImageLevel Images(UserPolicy p, FamilyState s, DateTimeOffset now) =>
+        p.Role == Role.Parent || !p.Enabled || Active(s.Pauses, p.Id, now) || ActiveGrants(s, p.Id, GrantKind.Images, now).Any() ? ImageLevel.Off : p.Images;
+
     /// <summary>המחשב הזה ועוד כל המחשבים האחרים של המשפחה.</summary>
     public static DayUsage Usage(FamilyState s, string user, string day)
     {
