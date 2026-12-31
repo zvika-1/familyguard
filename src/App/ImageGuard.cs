@@ -78,6 +78,23 @@ public sealed class ImageGuard(Controller c)
         }
     }
 
+    /// <summary>לאבחון תקלות: מה הבדיקה רואה עכשיו, במספרים בלבד ובלי שום תמונה.</summary>
+    public static string Explain()
+    {
+        try
+        {
+            using var m = (ImageModel)LoadModel(); var s = new System.Text.StringBuilder();
+            foreach (var (at, f) in OpenEyes().Look())
+            {
+                var t = System.Diagnostics.Stopwatch.StartNew(); var covers = new ImageScanner(m).Scan(f, ImageLevel.Modest, 0); var ms = t.ElapsedMilliseconds;
+                s.AppendLine($"screen {at.W}x{at.H} at {at.X},{at.Y}; brightness {f.Px.Where((_, i) => i % 401 == 0).Average(b => (double)b):F0}; {ms} ms; covers {string.Join(" ", covers.Select(b => $"{b.X},{b.Y},{b.W}x{b.H}"))}");
+                foreach (var scale in new[] { 1, 0.5, 0.25 }) s.AppendLine($"  {scale}: " + string.Join(" ", m.Find(f, new(0, 0, f.W, f.H), scale).OrderByDescending(h => h.Score).Take(6).Select(h => $"{h.Part}:{h.Score:F2}@{h.Box.X},{h.Box.Y}")));
+            }
+            return s.ToString();
+        }
+        catch (Exception e) { return e.ToString(); }
+    }
+
     void Show(IReadOnlyList<Box> boxes)
     {
         while (_windows.Count < boxes.Count) _windows.Add(new());

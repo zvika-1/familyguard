@@ -16,6 +16,7 @@ public static class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        if (args is ["--check-images", var file]) { File.WriteAllText(file, ImageGuard.Explain()); return; }
         Demo = args.Contains("--demo");
         Hidden = args.Contains("--tray");
         using var show = new EventWaitHandle(false, EventResetMode.AutoReset, OperatingSystem.IsWindows() ? "Local\\FamilyGuardShow" : null, out var first);

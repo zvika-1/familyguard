@@ -188,6 +188,11 @@ $covers = 'Add-Type -Name C -Namespace W -MemberDefinition ''public delegate boo
 KidRun 'fg7' $chrome '--no-first-run --no-default-browser-check --start-maximized --user-data-dir=C:\fgtmp\chrome file:///C:/fgtmp/pics.html'
 $k = $null; Check (WaitFor 25 { $script:k = KidDo $covers; @($script:k.list).Count -gt 0 }) 'unsuitable picture is hidden'; "note: covers $($k.list -join ' | ')"
 Shot 'windows-pictures'
+if (@($k.list).Count -eq 0) {
+  "note: files $((Get-Item C:\fgtmp\man.jpg, C:\fgtmp\plain.jpg -ErrorAction SilentlyContinue).Length -join ' '); chrome '$(KidDo '"$((Get-Process chrome | Where-Object MainWindowTitle).MainWindowTitle)"')'"
+  KidRun 'fg8' "$env:ProgramFiles\FamilyGuard\FamilyGuard.App.exe" '--check-images C:\fgtmp\look.txt'; WaitFor 20 { Test-Path C:\fgtmp\look.txt } | Out-Null; Start-Sleep 1; Get-Content C:\fgtmp\look.txt -ErrorAction SilentlyContinue | ForEach-Object { "note: look $_" }
+  Add-Type -A System.Drawing; $i = [Drawing.Image]::FromFile('C:\fgtmp\windows-pictures.png'); $j = New-Object Drawing.Bitmap $i, 480, ([int](480 * $i.Height / $i.Width)); $ms = New-Object IO.MemoryStream; $j.Save($ms, [Drawing.Imaging.ImageFormat]::Jpeg); "note: shot64 $([Convert]::ToBase64String($ms.ToArray()))"
+}
 Start-Sleep 4; $k2 = KidDo $covers; "note: covers later $($k2.list -join ' | ')"
 Check (@($k2.list).Count -eq 1 -and "$($k2.list)" -eq "$($k.list)") 'one steady cover, the other picture stays visible'
 Check ("$($k2.list)" -match 'aff=17') 'cover is invisible to our own capture'; Check ("$($k2.list)" -match 'through=True') 'clicks and scrolling pass through the cover'
