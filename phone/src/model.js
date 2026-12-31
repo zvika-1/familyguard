@@ -100,6 +100,7 @@ export function read(fam, now = Date.now()) {
     settings: { WarnMinutes: [5, 1], SignOutOnAway: true, City: CITIES[0].name, Networks: [], ...parse(L.settings) },
     requests: vals(L.requests).map(([, v]) => v).sort((a, b) => Date.parse(a.At) - Date.parse(b.At)),
     grants: vals(L.grants).map(([, v]) => v).filter(future),
+    rewards: vals(L.rewards).map(([, v]) => v),
     alerts: Object.entries(L.alerts || {}).flatMap(([id, v]) => [].concat(parse(v) || []).filter((a) => a?.At && now - Date.parse(a.At) < 7 * 864e5).map((a) => ({ at: Date.parse(a.At), user: a.User, text: a.Text, pc: fam?.devices?.[id]?.name || '' }))).sort((a, b) => b.at - a.at),
     pause: over('pause'), lock: over('lock'), nonet: over('nonet'), usage,
     computers: Object.entries(fam?.devices || {}).map(([id, d]) => { const s = parse(L.status?.[id]) || {}; return { id, name: d.name, user: s.User || '', net: s.Network || null, problem: s.SiteProblem || '', images: s.ImageProblem || '', at: s.At ? Date.parse(s.At) : 0, online: !!s.At && now - Date.parse(s.At) < 150000 }; }),
@@ -107,8 +108,20 @@ export function read(fam, now = Date.now()) {
   };
 }
 
-export const emptyPolicy = () => ({ Id: newId(), DisplayName: '', Role: 'Child', Enabled: true, Theme: 'clean', Hours: {}, DailyMinutes: {}, WeeklyMinutes: null, InternetEnabled: true, Sites: 'Off', BlockedTopics: [], BlockedSites: [], AllowedSites: [], SafeSearch: true, SafeYoutube: true, Images: 'Off', Apps: [], HomeworkMode: false, HomeworkApps: [], HomeworkNoInternet: false, HomeworkCounts: true, ShabbatBefore: null, ShabbatAfter: null, HolidaysLikeShabbat: true, TimeUp: 'Lock', TimeUpNoInternet: true, TimeUpApps: 'All', TimeUpList: [] });
+export const emptyPolicy = () => ({ Id: newId(), DisplayName: '', Role: 'Child', Enabled: true, Theme: 'clean', Hours: {}, DailyMinutes: {}, WeeklyMinutes: null, InternetEnabled: true, Sites: 'Off', BlockedTopics: [], BlockedSites: [], AllowedSites: [], Tasks: [], SafeSearch: true, SafeYoutube: true, Images: 'Off', Apps: [], HomeworkMode: false, HomeworkApps: [], HomeworkNoInternet: false, HomeworkCounts: true, ShabbatBefore: null, ShabbatAfter: null, HolidaysLikeShabbat: true, TimeUp: 'Lock', TimeUpNoInternet: true, TimeUpApps: 'All', TimeUpList: [] });
 export const grant = (UserId, minutes, Kind = 'Time', Value = '') => ({ Id: newId(), UserId, Kind, Value, Until: new Date(Date.now() + minutes * 60000).toISOString() });
+/** אישור משימה ← מה לכתוב בענן: הפרס נוסף, הבקשה נסגרת, ומשימה חד-פעמית נמחקת. */
+export function reward(S, q) {
+  const r = { Id: newId(), UserId: q.UserId, TaskId: q.Task, Text: q.Reason, Minutes: Math.min(1440, Math.max(1, q.Minutes)), Day: dayKey(new Date(q.At)), UsedDay: '' };
+  const u = S.users.find((x) => x.Policy.Id === q.UserId), once = u?.Policy.Tasks?.some((t) => t.Id === q.Task && t.Once);
+  return { [`rewards/${r.Id}`]: JSON.stringify(r), [`requests/${q.Id}`]: null, ...(once ? { [`users/${q.UserId}`]: JSON.stringify({ ...u, Policy: { ...u.Policy, Tasks: u.Policy.Tasks.filter((t) => t.Id !== q.Task) } }) } : {}) };
+}
+/** מפתחות של כל מה שכבר הוצג, כדי שההודעות באנדרואיד לא יחזרו עליו. אותו מבנה כמו ב-Inbox.java */
+export function known(live) {
+  const out = Object.entries(live?.requests || {}).map(([id, v]) => `r|${id}|${parse(v)?.At}`);
+  for (const [dev, v] of Object.entries(live?.alerts || {})) for (const a of [].concat(parse(v) || [])) if (a) out.push(`a|${dev}|${a.At}|${a.Text}`);
+  return out;
+}
 export const override = (UserId, minutes) => ({ UserId, Until: new Date(Date.now() + minutes * 60000).toISOString() });
 
 /** תקופות לדוח, בימים. אותן תקופות ואותו חישוב כמו ב-src/Core/Report.cs */

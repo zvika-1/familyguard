@@ -1,7 +1,7 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signInWithRedirect, signInWithCredential, signOut, connectAuthEmulator } from 'firebase/auth';
 import { getDatabase, ref, onValue, get, set, update, query, orderByKey, startAt, connectDatabaseEmulator } from 'firebase/database';
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { SocialLogin } from '@capgo/capacitor-social-login';
 import * as M from './model.js';
 
@@ -10,6 +10,9 @@ const SITE = 'https://zvika-1.github.io/familyguard/', DOWNLOADS = 'https://gith
 
 const local = ['127.0.0.1', 'localhost'].includes(location.hostname), emu = local && new URLSearchParams(location.search).has('emu');
 const cfg = emu ? { apiKey: 'x', projectId: 'demo-fg', authDomain: 'localhost', databaseURL: 'http://127.0.0.1:9000/?ns=demo-fg-default-rtdb' } : CONFIG;
+// הודעות כשהאפליקציה סגורה: קיים רק באפליקציה לאנדרואיד (Inbox.java). בסביבת הדמה אפשר להחליף אותו
+const inbox = emu && window.fakeInbox || (native ? registerPlugin('Inbox') : null);
+let inboxOn = null;                               // null = עוד לא ידוע או לא קיים
 const $app = document.getElementById('app');
 const THEMES = { clean: 'נקי', night: 'לילה', nature: 'טבע', kids: 'ילדים', space: 'חלל', classic: 'קלאסי', contrast: 'ניגודיות גבוהה' };
 
@@ -39,6 +42,7 @@ function start() {
     window.testLogin = (n) => signInWithCredential(auth, GoogleAuthProvider.credential(J({ sub: n, email: `${n}@example.com`, email_verified: true })));
   }
   onAuthStateChanged(auth, async (u) => {
+    if (!u && inbox) { inboxOn = false; inbox.disable().catch(console.error); }
     stop.forEach((f) => f()); stop = []; user = u; fid = raw = S = history = audit = null; view = { name: 'home' };
     if (!u) return render();
     stop.push(onValue(ref(db, `userFamilies/${u.uid}`), (s) => {
@@ -54,12 +58,26 @@ function listen() {
   // רק מה שהמסך צריך; ההיסטוריה והיומן נטענים כשפותחים דוח
   for (const k of need) stop.push(onValue(ref(db, path(k)), (s) => {
     parts[k] = s.val(); if (Object.keys(parts).length < need.length) return;
-    raw = { ...parts }; S = M.read(raw);
+    raw = { ...parts }; S = M.read(raw); tellInbox();
     if (view.name === 'home' || (view.name === 'settings' && !document.activeElement?.closest('input,select')) || !$app.dataset.ready) render();
     const n = S.requests.length; document.title = n ? `(${n}) Family Guard` : 'Family Guard';
   }, async (e) => { if (/permission/i.test(e.message)) { await set(ref(db, `userFamilies/${user.uid}/${fid}`), null); toast('אין לך יותר גישה למשפחה הזאת'); } else fail(e); }));
 }
 setInterval(() => { if (raw && view.name === 'home') { S = M.read(raw); render(); } }, 30000);   // "מחובר", זמנים שפגו
+
+/** מה שכבר על המסך לא יגיע גם כהודעה. */
+let told = '';
+async function tellInbox() {
+  if (!inbox) return;
+  try {
+    if (inboxOn === null) { inboxOn = (await inbox.status()).on; if (view.name !== 'user') render(); }
+    const known = M.known(raw.live), key = known.join(); if (!inboxOn || told === fid + key) return;
+    told = fid + key; await inbox.update({ ...inboxLogin(), known });
+  } catch (e) { console.error(e); }
+}
+const inboxLogin = () => ({ db: cfg.databaseURL, key: cfg.apiKey, token: user.refreshToken, fid });
+const inboxCard = () => inbox && inboxOn !== null && h`<section class="card" id="inbox"><h2>הודעות כשהאפליקציה סגורה</h2><p class="muted">בקשות, משימות והתראות. הטלפון בודק בערך כל רבע שעה, ולפעמים אנדרואיד דוחה את הבדיקה כדי לחסוך בסוללה.</p>
+  ${inboxOn ? h`<p class="on">פועל</p><div class="row">${btn('inboxtest', 'הודעת ניסיון')}${btn('inboxoff', 'כיבוי')}</div>` : btn('inboxon', 'הפעלה', 'main')}</section>`;
 
 function fail(e) {
   console.error(e);
@@ -105,7 +123,9 @@ function alerts() {
 function home() {
   const now = new Date(), today = M.dayKey(now);
   show(h`<div class="row top"><h1>${S.name}</h1><span id="offline" class="bad" hidden>אין חיבור</span></div>
-    ${S.requests.map((q) => h`<section class="card hot"><h2>${q.UserName} מבקש/ת: ${M.KINDS[q.Kind]} <bdi>${what(q)}</bdi>${q.Minutes ? `, ${q.Minutes} דקות` : ''}</h2><p>${q.Reason || 'בלי הסבר'}</p>${q.Kind === 'Internet' && q.Value && h`<p class="muted">הבקשה הגיעה ממחשב עם גרסה ישנה: אישור פותח את כל האינטרנט לזמן הזה.</p>`}${/^https?:/.test(q.Link || '') && h`<a href="${q.Link}" target="_blank" rel="noopener noreferrer" dir="ltr">${q.Link}</a>`}<p class="muted">${time(q.At)}</p>
+    ${inbox && inboxOn === false && !localStorage.fgNoInbox && h`<section class="card hot"><h2>לקבל הודעות גם כשהאפליקציה סגורה?</h2><p class="muted">על בקשות, משימות והתראות.</p><div class="row">${btn('inboxon', 'כן', 'main')}${btn('inboxno', 'לא עכשיו')}</div></section>`}
+    ${S.requests.filter((q) => q.Task).map((q) => h`<section class="card hot"><h2>${q.UserName} סיים/ה משימה: ${q.Reason}</h2><p class="muted">${when(q.At)}</p><div class="row">${btn('reward', `אישור הפרס, ${q.Minutes} דקות`, 'main', { id: q.Id })}${btn('deny', 'דחייה', 'danger', { id: q.Id })}</div></section>`)}
+    ${S.requests.filter((q) => !q.Task).map((q) => h`<section class="card hot"><h2>${q.UserName} מבקש/ת: ${M.KINDS[q.Kind]} <bdi>${what(q)}</bdi>${q.Minutes ? `, ${q.Minutes} דקות` : ''}</h2><p>${q.Reason || 'בלי הסבר'}</p>${q.Kind === 'Internet' && q.Value && h`<p class="muted">הבקשה הגיעה ממחשב עם גרסה ישנה: אישור פותח את כל האינטרנט לזמן הזה.</p>`}${/^https?:/.test(q.Link || '') && h`<a href="${q.Link}" target="_blank" rel="noopener noreferrer" dir="ltr">${q.Link}</a>`}<p class="muted">${time(q.At)}</p>
       <div class="row">${[15, 30, 60].map((m) => btn('approve', `${m} דקות`, 'main', { id: q.Id, m }))}${q.Kind === 'Site' && btn('forever', 'לתמיד', '', { u: q.UserId, site: q.Value, id: q.Id })}${btn('deny', 'דחייה', 'danger', { id: q.Id })}</div></section>`)}
     ${!S.computers.length && h`<section class="card hot"><h2>עוד לא חובר מחשב</h2><p>התקינו את Family Guard במחשב, ואז הוסיפו אותו כאן.</p>${btn('code', 'הוספת מחשב', 'main', { kind: 'device' })}</section>`}
     ${S.computers.filter((c) => c.online && c.problem).map((c) => h`<section class="card hot"><h2 class="bad">סינון האתרים לא פועל ב${c.name}</h2><p>${c.problem}</p></section>`)}
@@ -113,10 +133,11 @@ function home() {
     ${alerts()}
     ${S.users.length > 0 && h`<section class="card"><h2>לכל המשפחה</h2>${controls('*', 'כולם')}</section>`}
     ${S.users.map(({ Policy: p, Hash }) => {
-      const used = S.usage[p.Id]?.[today] || 0, max = p.DailyMinutes?.[M.dayIndex(p, now)], week = M.daysBack(now.getDay() + 1).reduce((a, d) => a + (S.usage[p.Id]?.[d] || 0), 0), where = S.computers.filter((c) => c.online && c.user.split(', ').includes(p.DisplayName));
+      const used = S.usage[p.Id]?.[today] || 0, quotaMin = p.DailyMinutes?.[M.dayIndex(p, now)], mine = S.rewards.filter((r) => r.UserId === p.Id), saved = mine.filter((r) => !r.UsedDay).reduce((a, r) => a + r.Minutes, 0), max = quotaMin === undefined ? undefined : quotaMin + mine.filter((r) => r.UsedDay === today).reduce((a, r) => a + r.Minutes, 0), week = M.daysBack(now.getDay() + 1).reduce((a, d) => a + (S.usage[p.Id]?.[d] || 0), 0), where = S.computers.filter((c) => c.online && c.user.split(', ').includes(p.DisplayName));
       const extra = S.grants.filter((g) => g.UserId === p.Id);
       return h`<section class="card"><div class="row top"><h2>${p.DisplayName}${p.Role === 'Guest' ? ' (אורח)' : p.Role === 'Parent' ? ' (בלי הגבלות)' : ''}</h2>${where.length > 0 && h`<span class="on">עכשיו: ${where.map((c) => c.name).join(', ')}</span>`}</div>
         <p class="muted">היום ${M.dur(used)}${max !== undefined ? ` מתוך ${M.dur(max)}` : ''}${p.WeeklyMinutes ? ` · השבוע ${M.dur(week)} מתוך ${M.dur(p.WeeklyMinutes)}` : ''}${p.InternetEnabled === false ? ' · בלי אינטרנט' : p.Role === 'Parent' ? '' : { Filter: ' · אתרים מסוננים', Only: ' · רק אתרים מהרשימה' }[p.Sites] || ' · אתרים: בלי סינון'}${p.HomeworkMode ? ' · שיעורי בית' : ''}${p.Enabled === false ? ' · ההגבלות כבויות' : ''}</p>
+        ${saved > 0 && h`<p class="muted">פרסים שעוד לא נוצלו: ${M.dur(saved)}</p>`}
         ${extra.map((g) => h`<p class="on">אושר: ${M.KINDS[g.Kind]} <bdi>${what(g)}</bdi> עד ${time(g.Until)}</p>`)}
         ${!Hash && p.Role !== 'Guest' && h`<p class="bad">אין סיסמה, ולכן אי אפשר להיכנס. קבעו אותה בהגדרות.</p>`}
         ${p.Role !== 'Parent' && h`<div class="row">${[15, 30, 60].map((m) => btn('add', `+${m} דק׳`, '', { id: p.Id, m }))}</div>${controls(p.Id, p.DisplayName)}`}
@@ -164,11 +185,19 @@ function editor() {
       <label class="check"><input type="checkbox" id="hwnet" ${on(p.HomeworkNoInternet)}>האינטרנט מנותק</label>
       <label class="check"><input type="checkbox" id="hwcount" ${on(p.HomeworkCounts)}>הזמן נספר בזמן השימוש היומי והשבועי</label>
       <label class="check"><input type="checkbox" id="hw" ${on(p.HomeworkMode)}>מצב שיעורי בית דלוק תמיד</label></section>
+    <section class="card"><h2>משימות ופרסים</h2><p class="muted">הילד מסמן במחשב "עשיתי", אתם מאשרים, והדקות נשמרות לו עד שיבחר להשתמש בהן. הן נוספות למכסה היומית והשבועית של אותו יום, ולא פותחות שעות סגורות, שבת או נעילה.</p>
+      <div id="tasks" class="list"></div><p>${btn('addtask', 'הוספת משימה')}</p>
+      ${S.rewards.filter((r) => r.UserId === p.Id && !r.UsedDay).map((r) => h`<div class="row top"><span>${r.Text}: ${M.dur(r.Minutes)}</span>${btn('unreward', 'ביטול הפרס', 'danger', { id: r.Id })}</div>`)}</section>
     ${src && btn('remove', 'מחיקת המשתמש', 'danger')}
     <div class="savebar"><p id="err" class="bad" role="alert"></p><div class="row">${btn('save', 'שמירה', 'main')}${btn('go', 'ביטול', '', { to: 'home' })}</div></div>
     <dialog id="picker" aria-label="בחירת תוכנות"><h2>בחירת תוכנות</h2><input id="find" type="search" placeholder="חיפוש לפי שם" aria-label="חיפוש לפי שם" autocomplete="off"><div id="all"></div>
       <label>לא ברשימה? כתבו את שם הקובץ<span class="two"><input id="other" dir="ltr" placeholder="game.exe" autocapitalize="off" autocomplete="off">${btn('other', 'הוספה')}</span></label>${btn('picked', 'סיום', 'main')}</dialog>`);
+  view.tasks = structuredClone(p.Tasks || []); drawTasks();
   ['end', 'apps', 'hw'].forEach(drawList); layout();
+}
+function drawTasks() {
+  el('tasks').innerHTML = h`${view.tasks.map((t, i) => h`<div class="task"><input data-task="${i}" data-f="Name" maxlength="60" placeholder="למשל: סידור החדר" aria-label="שם המשימה" value="${t.Name}"><input data-task="${i}" data-f="Minutes" inputmode="numeric" aria-label="דקות" value="${t.Minutes}">${btn('droptask', '✕', '', { i })}
+    <label class="check"><input type="checkbox" data-task="${i}" data-f="Once" ${t.Once ? new Html('checked') : ''}>פעם אחת בלבד</label></div>`)}`.s;
 }
 const el = (id) => document.getElementById(id);
 const copyWeek = () => { for (let i = 1; i < 5; i++) { for (const k of ['hr', 'mn']) el(k + i).value = el(k + 0).value; el('ok' + i).checked = el('ok0').checked; } };
@@ -222,6 +251,7 @@ async function save() {
     Object.assign(p, { Images: v('images').value, Sites: v('sites').value, SafeSearch: v('safe').checked, SafeYoutube: v('tube').checked, BlockedTopics: [...document.querySelectorAll('[data-topic]:checked')].map((x) => x.dataset.topic), AllowedSites: M.sites(v('yes').value), BlockedSites: M.sites(v('no').value) });
     if (p.Sites === 'Only' && !p.AllowedSites.length) throw new Error('אתרים: צריך לכתוב לפחות אתר אחד ברשימת המותרים');
     const shabbat = (on, id) => { if (!v(on).checked) return null; const n = M.number(v(id).value, 'זמני שבת', 1440); if (n === null) throw new Error('זמני שבת: צריך לכתוב כמה דקות'); return n; };
+    p.Tasks = view.tasks.filter((t) => t.Name.trim()).map((t) => { const Minutes = M.number(String(t.Minutes), `המשימה "${t.Name}"`, 600); if (!Minutes) throw new Error(`המשימה "${t.Name}": צריך לכתוב כמה דקות`); return { ...t, Name: t.Name.trim(), Minutes }; });
     p.ShabbatBefore = shabbat('sbon', 'sb'); p.ShabbatAfter = shabbat('saon', 'sa');
     const pw = v('pw').value; let Hash = src?.Hash ?? null;
     if (p.Role === 'Guest') Hash = null;
@@ -266,6 +296,7 @@ function settings() {
       <label>אחרי מצב שינה, מסך כבוי או נעילה<select id="away"><option value="1">חוזרים למסך הכניסה</option><option value="" ${S.settings.SignOutOnAway ? '' : new Html('selected')}>ממשיכים עם המשתמש האחרון</option></select></label>
       <label>העיר לזמני שבת<select id="city">${M.CITIES.map((c) => h`<option ${S.settings.City === c.name ? new Html('selected') : ''}>${c.name}</option>`)}</select></label><p class="muted">${M.coming(S.settings.City)}</p>${btn('saveset', 'שמירה', 'main')}</section>
     <section class="card"><label>ערכת נושא בטלפון<select id="theme">${Object.entries(THEMES).map(([k, t]) => h`<option value="${k}" ${document.documentElement.dataset.theme === k ? new Html('selected') : ''}>${t}</option>`)}</select></label></section>
+    ${inboxCard()}
     ${updateCard()}
     <section class="card"><p class="muted">מחוברים בתור <bdi>${user.email}</bdi></p>${btn('logout', 'יציאה מהחשבון')}</section>`, true);
 }
@@ -313,7 +344,7 @@ const acts = {
       else if (!/popup-closed|cancelled-popup/.test(e.code)) throw e;
     }
   },
-  logout: () => signOut(auth),
+  async logout() { if (inbox) { await inbox.disable(); inboxOn = false; told = ''; } await signOut(auth); },
   go: (d) => { if (d.to === 'reports') history = null; go(d.to); },
   refresh: () => { history = null; render(); },
   period: (d) => { period = +d.n; render(); },
@@ -344,6 +375,17 @@ const acts = {
     const Networks = view.nets.flatMap((n, i) => { const v = document.querySelector(`[data-net="${i}"]`).value; return v === 'auto' ? [] : [{ Id: n.Id, Name: n.Name, Provider: v, FilterToo: !!v && document.querySelector(`[data-too="${i}"]`).checked }]; });
     await live({ settings: J({ ...S.settings, Networks }) }); toast('נשמר');
   },
+  async reward(d) { const q = S.requests.find((x) => x.Id === d.id); if (!q) return toast('הבקשה כבר טופלה'); await live(M.reward(S, q)); toast(`${q.Minutes} דקות נשמרו ל${q.UserName}`); },
+  async unreward(d, b) { await live({ [`rewards/${d.id}`]: null }); b.closest('.row').remove(); toast('הפרס בוטל'); },
+  addtask() { view.tasks.push({ Id: M.newId(), Name: '', Minutes: 15, Once: false }); drawTasks(); document.querySelector('.task:last-child input').focus(); },
+  droptask(d) { view.tasks.splice(+d.i, 1); drawTasks(); },
+  async inboxon() {
+    inboxOn = (await inbox.enable({ ...inboxLogin(), known: M.known(raw.live) })).on; render();
+    toast(inboxOn ? 'ההודעות פועלות' : 'אנדרואיד לא נתן רשות להודעות. אפשר לאשר בהגדרות הטלפון: אפליקציות, Family Guard, התראות');
+  },
+  async inboxoff() { await inbox.disable(); inboxOn = false; localStorage.fgNoInbox = 1; render(); },
+  inboxno() { localStorage.fgNoInbox = 1; render(); },
+  inboxtest: () => inbox.test(),
   async deny(d) { await live({ [`requests/${d.id}`]: null }); toast('נדחה'); },
   async add(d) { const g = M.grant(d.id, +d.m); await live({ [`grants/${g.Id}`]: J(g) }); toast(`נוספו ${d.m} דקות מעכשיו`); },
   async override(d) { const m = d.m === '0' ? 0 : durations[d.id] || 60; await live({ [`overrides/${d.k}/${d.id}`]: m ? J(M.override(d.id, m)) : null }); toast(m ? 'בוצע' : 'בוטל'); },
@@ -364,11 +406,11 @@ const acts = {
 };
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('[data-act]'); if (!b || b.disabled) return;
-  b.disabled = true; try { await acts[b.dataset.act](b.dataset); } catch (x) { fail(x); } finally { b.disabled = false; }
+  b.disabled = true; try { await acts[b.dataset.act](b.dataset, b); } catch (x) { fail(x); } finally { b.disabled = false; }
 });
 document.addEventListener('change', (e) => { if (e.target.id === 'sites' && e.target.value === 'Filter' && view.policy.Sites === 'Off' && !document.querySelector('[data-topic]:checked')) M.SAFE_TOPICS.forEach((t) => { document.querySelector(`[data-topic=${t}]`).checked = true; }); if (e.target.id === 'theme') theme(e.target.value); if (e.target.id === 'by' && e.target.value === 'each') copyWeek(); if (['by', 'holy', 'quota', 'end', 'endapps', 'sbon', 'saon', 'sites'].includes(e.target.id)) layout(); if (e.target.dataset.exe) setApp(view.pick, e.target.dataset.exe, e.target.checked); if (e.target.dataset.dur) durations[e.target.dataset.dur] = +e.target.value; });
 
-document.addEventListener('input', (e) => { if (e.target.id === 'find') drawAll(); if (e.target.dataset.min) view.lists.apps[e.target.dataset.min].min = e.target.value; });
+document.addEventListener('input', (e) => { if (e.target.id === 'find') drawAll(); const k = e.target.dataset; if (k.task) view.tasks[k.task][k.f] = k.f === 'Once' ? e.target.checked : e.target.value; if (e.target.dataset.min) view.lists.apps[e.target.dataset.min].min = e.target.value; });
 
 start();
 if ('serviceWorker' in navigator && !emu && !native) navigator.serviceWorker.register('sw.js');

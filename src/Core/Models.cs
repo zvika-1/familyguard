@@ -22,6 +22,29 @@ public class AppRule
     public int? DailyMinutes { get; set; }
 }
 
+/// <summary>משימה שההורים הגדירו. אחרי אישור הילד מקבל עליה דקות.</summary>
+public class Chore
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Name { get; set; } = "";
+    public int Minutes { get; set; } = 15;
+    /// <summary>true = פעם אחת, ואחרי האישור היא נמחקת. false = אפשר בכל יום.</summary>
+    public bool Once { get; set; }
+}
+
+/// <summary>דקות שהילד הרוויח. הוא בוחר מתי להשתמש, ואז הן נוספות למכסה של אותו יום ואותו שבוע.</summary>
+public class Reward
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string UserId { get; set; } = "";
+    public string TaskId { get; set; } = "";
+    public string Text { get; set; } = "";
+    public int Minutes { get; set; }
+    /// <summary>היום שבו המשימה נעשתה, והיום שבו השתמשו בפרס. ריק = עוד לא השתמשו.</summary>
+    public string Day { get; set; } = "";
+    public string UsedDay { get; set; } = "";
+}
+
 /// <summary>הגדרות של משתמש אחד. ימים: 0=ראשון ... 6=שבת.</summary>
 public class UserPolicy
 {
@@ -61,6 +84,8 @@ public class UserPolicy
     /// <summary>הסתרת תמונות על המסך, בכל תוכנה ובכל דפדפן.</summary>
     public ImageLevel Images { get; set; }
     public List<AppRule> Apps { get; set; } = new();
+
+    public List<Chore> Tasks { get; set; } = new();
 
     /// <summary>מצב שיעורי בית: רק התוכנות שברשימה מותרות.</summary>
     public bool HomeworkMode { get; set; }
@@ -121,6 +146,8 @@ public class TimeRequest
     public string Link { get; set; } = "";
     /// <summary>כמה דקות הילד ביקש. 0 = לא ציין.</summary>
     public int Minutes { get; set; }
+    /// <summary>המשימה שהילד סיים. ריק = בקשה רגילה.</summary>
+    public string Task { get; set; } = "";
     public DateTimeOffset At { get; set; }
 }
 
@@ -176,6 +203,7 @@ public class FamilyState
     public List<Override> Locks { get; set; } = new();
     public List<Override> NoInternet { get; set; } = new();
     public List<TimeRequest> Requests { get; set; } = new();
+    public List<Reward> Rewards { get; set; } = new();
     public List<AuditEntry> Audit { get; set; } = new();
     public DateTimeOffset LastSeen { get; set; }
     /// <summary>עד מתי ההורים כבר ראו את ההתראות במחשב הזה.</summary>

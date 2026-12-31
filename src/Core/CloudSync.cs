@@ -269,7 +269,7 @@ public class CloudSync(Guard guard, CloudConfig cfg, CloudLink link, Action<Clou
             if (n is JsonObject o) { foreach (var (k, v) in o) Walk(path == "" ? k : path + "/" + k, v); return; }
             if (n is JsonValue v2 && v2.TryGetValue<string>(out var s)) d[path] = SyncMap.Normalize(path, s) ?? "";
         }
-        if (live is JsonObject r) foreach (var k in new[] { "users", "settings", "grants", "requests", "overrides" }) if (r[k] is { } n) Walk(k, n);
+        if (live is JsonObject r) foreach (var k in new[] { "users", "settings", "grants", "requests", "rewards", "overrides" }) if (r[k] is { } n) Walk(k, n);
         return d;
     }
 }

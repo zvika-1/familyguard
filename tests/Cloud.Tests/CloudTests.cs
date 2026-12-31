@@ -124,6 +124,13 @@ public class SyncTests : CloudBase
         await Until(async () => (string?)await mom.Read($"families/{fid}/live/status/{a.L.Uid}") is { } s && s.Contains("דן"), "phone sees who is signed in");
         await Until(async () => await mom.Read($"families/{fid}/audit") is JsonObject, "audit");
         a.G.Sync(f => f.Alert("דן", "תוכנה חדשה: Steam", DateTimeOffset.UtcNow)); await Until(async () => (string?)await mom.Read($"families/{fid}/live/alerts/{a.L.Uid}") is { } s && s.Contains("Steam"), "alert reaches phone");
+        // משימה: דיווח במחשב, אישור בטלפון, שימוש במחשב אחד נספר גם בשני
+        a.G.Sync(f => f.ById("dan").Tasks = [new() { Id = "t1", Name = "כלים", Minutes = 20 }]); await Until(() => b.User("dan")!.Tasks.Count == 1, "tasks sync");
+        Assert.True(a.G.Handle(new() { Cmd = "taskdone", Value = "t1" }, 1, "Family", false, DateTimeOffset.UtcNow).Ok); await Until(() => b.G.Sync(f => f.State.Requests.Count) == 1, "task request");
+        var tq = a.G.Sync(f => f.State.Requests.Single()); var w = new Reward { UserId = "dan", TaskId = "t1", Text = tq.Reason, Minutes = 20, Day = a.G.Sync(f => f.DayOf(DateTimeOffset.UtcNow)) };
+        Assert.True(await mom.Write($"families/{fid}/live", new JsonObject { ["rewards/" + w.Id] = Json.To(w), ["requests/" + tq.Id] = null }, "PATCH")); await Until(() => a.G.Sync(f => f.State.Rewards.Count) == 1 && b.G.Sync(f => f.State.Rewards.Count) == 1, "reward");
+        Assert.Contains(a.G.Handle(new() { Cmd = "status" }, 1, "Family", false, DateTimeOffset.UtcNow).Status!.Notices, n => n.Contains("כל הכבוד"));
+        a.G.Sync(f => { f.State.Rewards[0].UsedDay = f.DayOf(DateTimeOffset.UtcNow); }); await Until(() => b.G.Sync(f => PolicyEngine.Bonus(f.State, "dan", f.DayOf(DateTimeOffset.UtcNow))) == 20, "used everywhere");
         // מחיקת ילד במחשב מגיעה לכולם
         Assert.True((await b.Send(new() { Cmd = "removeuser", Password = "secret1", UserId = "noa" })).Ok);
         await Until(() => a.User("noa") is null, "delete");
@@ -221,13 +228,13 @@ public class PhoneFormatTests
     [Fact] public void PhoneWritesWhatComputersRead()
     {
         var all = JsonNode.Parse(Node("test/sample.mjs"))!.AsObject();
-        Assert.Equal(6, all.Count);
+        Assert.Equal(7, all.Count);
         foreach (var (path, v) in all) Assert.NotNull(SyncMap.Normalize(path, (string)v!));
         var u = Json.From<SyncMap.UserNode>((string)all["users/dan"]!);
         Assert.True(Passwords.Verify("סוד1234", u.Hash)); Assert.False(Passwords.Verify("אחר", u.Hash));
         Assert.Empty(u.Policy.Hours[6]); Assert.Equal(new TimeRange(900, 1440), u.Policy.Hours[0][0]); Assert.Equal(45, u.Policy.DailyMinutes[0]); Assert.Null(u.Policy.Apps[0].DailyMinutes); Assert.True(u.Policy is { TimeUp: TimeUp.Limit, TimeUpApps: TimeUpApps.Only, HolidaysLikeShabbat: true }); Assert.Equal(["word.exe"], u.Policy.TimeUpList); Assert.True(u.Policy is { ShabbatBefore: 30, ShabbatAfter: null, HomeworkCounts: false }); Assert.Equal("חיפה", Json.From<SyncMap.SettingsNode>((string)all["settings"]!).City);
         Assert.Equal(GrantKind.App, Json.From<Grant>((string)all["grants/g1"]!).Kind); Assert.Equal(GrantKind.Site, Json.From<Grant>((string)all["grants/g2"]!).Kind);
-        Assert.True(u.Policy is { Sites: SiteMode.Only, SafeSearch: true, SafeYoutube: false, Images: ImageLevel.Strict }); Assert.Equal(["wikipedia.org", "example.co.il"], u.Policy.AllowedSites); Assert.Equal(["games"], u.Policy.BlockedTopics); Assert.True(Json.From<SyncMap.SettingsNode>((string)all["settings"]!).Networks!.Single() is { Provider: "netfree", FilterToo: true });
+        Assert.True(u.Policy is { Sites: SiteMode.Only, SafeSearch: true, SafeYoutube: false, Images: ImageLevel.Strict }); Assert.True(u.Policy.Tasks.Single() is { Name: "כלים", Minutes: 20, Once: true }); Assert.True(Json.From<Reward>((string)all["rewards/w1"]!) is { UserId: "dan", TaskId: "t1", Minutes: 20, Day: "2026-12-23", UsedDay: "" }); Assert.Equal(["wikipedia.org", "example.co.il"], u.Policy.AllowedSites); Assert.Equal(["games"], u.Policy.BlockedTopics); Assert.True(Json.From<SyncMap.SettingsNode>((string)all["settings"]!).Networks!.Single() is { Provider: "netfree", FilterToo: true });
         // אותם נושאים ושירותי סינון בטלפון ובמחשב
         var js = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "../../../../../phone/src/model.js")); foreach (var t in Topics.All) Assert.Contains($"{t.Id}: '{t.Name}'", js); foreach (var k in Enum.GetNames<GrantKind>()) Assert.Contains($"{k}: '", js); foreach (var k in Enum.GetNames<ImageLevel>()) Assert.Contains($"{k}: '", js); foreach (var x in Providers.All) Assert.Contains($"{x.Id}: '{x.Name}'", js);
     }

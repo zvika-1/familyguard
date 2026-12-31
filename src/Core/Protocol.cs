@@ -25,6 +25,8 @@ public class Response
     public ParentView? Parent { get; set; }
     /// <summary>הסיסמה נכונה, אבל אסור להיכנס עכשיו (זמן או נעילה). המסך מציע לבקש עוד זמן.</summary>
     public bool Denied { get; set; }
+    /// <summary>נגמר הזמן במסך הכניסה: פרסים שהילד יכול להשתמש בהם כדי להיכנס.</summary>
+    public List<RewardInfo> Rewards { get; set; } = new();
     public static Response Fail(string e) => new() { Ok = false, Error = e };
 }
 
@@ -60,6 +62,8 @@ public class Status
     public bool HomeworkChosen { get; set; }
     public bool HomeworkOffer { get; set; }
     public bool RequestPending { get; set; }
+    public List<TaskInfo> Tasks { get; set; } = new();
+    public List<RewardInfo> Rewards { get; set; } = new();
     public List<int> WarnMinutes { get; set; } = new();
     /// <summary>הודעות חד-פעמיות להצגה, למשל "התוכנה חסומה".</summary>
     public List<string> Notices { get; set; } = new();
@@ -83,5 +87,8 @@ public class ParentView
     public CloudInfo? Cloud { get; set; }
 }
 
+/// <param name="State">ריק = אפשר לסמן, pending = ממתינה להורים, done = אושרה היום</param>
+public record TaskInfo(string Id, string Name, int Minutes, string State);
+public record RewardInfo(string Id, string Text, int Minutes);
 public record BlockedSite(string Site, string Reason);
 public record LoginUser(string Id, string Name, bool NeedsPassword, bool Homework = false);

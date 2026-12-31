@@ -29,12 +29,17 @@ public static class PolicyEngine
         return mine is null ? other ?? new() : other is null ? mine : DayUsage.Sum(mine, other);
     }
 
+    /// <summary>דקות מפרסים שהילד בחר להשתמש בהן ביום הזה.</summary>
+    public static int Bonus(FamilyState s, string user, string day) => s.Rewards.Where(r => r.UserId == user && r.UsedDay == day).Sum(r => r.Minutes);
+
     /// <summary>השבוע מתחיל ביום ראשון.</summary>
     public static double WeekMinutes(FamilyState s, string user, DateTime local)
     {
         var start = local.Date.AddDays(-(int)local.DayOfWeek);
         return Enumerable.Range(0, 7).Sum(i => Usage(s, user, DayKey(start.AddDays(i))).Minutes);
     }
+
+    static int WeekBonus(FamilyState s, string user, DateTime local) => Enumerable.Range(0, 7).Sum(i => Bonus(s, user, DayKey(local.Date.AddDays(i - (int)local.DayOfWeek))));
 
     public static Decision Evaluate(UserPolicy p, FamilyState s, DateTimeOffset now, TimeZoneInfo tz, City? city = null)
     {
@@ -80,13 +85,13 @@ public static class PolicyEngine
         if (p.FreeHomework) return left;                // שיעורי בית שלא על חשבון הזמן: רק השעות קובעות
         if (p.DailyMinutes.TryGetValue(day, out var daily))
         {
-            var r = daily - Usage(s, p.Id, DayKey(local)).Minutes;
+            var r = daily + Bonus(s, p.Id, DayKey(local)) - Usage(s, p.Id, DayKey(local)).Minutes;
             if (r <= 0) { reason = "הזמן היומי נגמר"; return 0; }
             left = Math.Min(left ?? r, r);
         }
         if (p.WeeklyMinutes is { } weekly)
         {
-            var r = weekly - WeekMinutes(s, p.Id, local);
+            var r = weekly + WeekBonus(s, p.Id, local) - WeekMinutes(s, p.Id, local);
             if (r <= 0) { reason = "הזמן השבועי נגמר"; return 0; }
             left = Math.Min(left ?? r, r);
         }

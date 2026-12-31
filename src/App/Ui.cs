@@ -90,6 +90,33 @@ public static class Ui
         }
     }
 
+    /// <summary>המשימות של הילד והפרסים שהרוויח. מוצג רק אם יש כאלה.</summary>
+    public class TasksBox
+    {
+        readonly Controller _c; readonly Button _open; readonly StackPanel _list; readonly TextBlock _msg = Text("", "Accent", "SmallSize"); bool _on, _own; string _key = "";
+        public StackPanel View { get; }
+        public Action Changed = () => { };
+        public TasksBox(Controller c, double width)
+        {
+            _c = c; _msg.MaxWidth = width; _list = Col(); _list.Spacing = 6; _list.IsVisible = false;
+            _open = Button("", () => { _on = !_on; _list.IsVisible = _on; Changed(); }); _open.HorizontalAlignment = HorizontalAlignment.Stretch; _open.HorizontalContentAlignment = HorizontalAlignment.Center;
+            View = Col(_open, _list); View.Spacing = 6; View.IsVisible = false;
+        }
+        public void OnStatus(Status st)
+        {
+            View.IsVisible = st.Tasks.Count + st.Rewards.Count > 0;
+            var key = string.Join("|", st.Tasks) + "#" + string.Join("|", st.Rewards); if (key == _key) return; _key = key; if (!_own) _msg.Text = "";
+            _open.Content = st.Rewards.Count > 0 ? $"משימות ופרסים ({st.Rewards.Count})" : "משימות ופרסים";
+            _list.Children.Clear();
+            Button Act(string text, string cmd, string id, string ok, Look look) => Button(text, async () => { var r = await _c.Client.Send(new() { Cmd = cmd, Value = id }); _msg.Text = r.Ok ? ok : r.Error; _msg.Res(TextBlock.ForegroundProperty, r.Ok ? "Accent" : "Danger"); _own = true; try { await _c.Poll(); } finally { _own = false; } }, look);
+            foreach (var r in st.Rewards) _list.Children.Add(Col(Text(r.Text, size: "SmallSize"), Act($"להשתמש ב-{r.Minutes} דק׳", "usereward", r.Id, "הזמן נוסף", Look.Primary)));
+            foreach (var t in st.Tasks)
+                _list.Children.Add(Col(Text($"{t.Name} · {t.Minutes} דק׳", size: "SmallSize"), t.State switch { "pending" => Muted("ממתין לאישור ההורים"), "done" => Muted("אושר היום"), _ => Act("עשיתי", "taskdone", t.Id, "נשלח להורים", Look.Plain) }));
+            foreach (var x in _list.Children.OfType<StackPanel>()) x.Spacing = 2;
+            _list.Children.Add(_msg);
+        }
+    }
+
     /// <summary>טופס הבקשה של הילד. משותף למסך הראשי ולריבוע הקטן.</summary>
     public static Control[] RequestForm(Controller c, double width, Action sent, Status? st = null)
     {

@@ -302,4 +302,39 @@ public class GuardTests
         dan.Apps = [new() { Exe = "game.exe" }]; Login("dan", "1111"); os.P = [new(5, "game.exe", null, false, "Game")];
         Run(100); Assert.Equal(0, Alerts("ניסיונות חוזרים")); Run(200); Assert.Equal(1, Alerts("ניסיונות חוזרים"));
     }
+
+    [Fact] public void Rewards_DoneApproveSaveUse()
+    {
+        dan.Tasks = [new() { Id = "room", Name = "סידור החדר", Minutes = 20 }, new() { Id = "one", Name = "חד פעמי", Minutes = 10, Once = true }];
+        for (int d = 0; d < 7; d++) dan.DailyMinutes[d] = 30; dan.WeeklyMinutes = 30;
+        Login("dan", "1111"); string St(string id) => Poll().Tasks.First(t => t.Id == id).State;
+        Assert.True(Send(new() { Cmd = "request", Kind = GrantKind.Time }).Ok);
+        Assert.True(Send(new() { Cmd = "taskdone", Value = "room" }).Ok); Assert.False(Send(new() { Cmd = "taskdone", Value = "room" }).Ok); Assert.False(Send(new() { Cmd = "taskdone", Value = "x" }).Ok); Send(new() { Cmd = "taskdone", Value = "one" });
+        Assert.Equal(("pending", 3), (St("room"), f.State.Requests.Count));
+        Send(new() { Cmd = "request", Kind = GrantKind.Time }); Assert.Equal(3, f.State.Requests.Count);       // בקשת זמן לא מוחקת משימות שממתינות
+        f.Grant("dan", GrantKind.Time, "", 1, now); Assert.Equal(2, f.State.Requests.Count); f.State.Grants.Clear();
+        var q = f.State.Requests.First(r => r.Task == "room").Id; Assert.False(Send(new() { Cmd = "reward", Value = q, Password = "1111" }).Ok); Assert.True(Send(new() { Cmd = "reward", Value = q, Password = "secret1" }).Ok);
+        Assert.False(Send(new() { Cmd = "reward", Value = q, Password = "secret1" }).Ok); var st = Poll(); Assert.Contains(st.Notices, n => n.Contains("כל הכבוד")); Assert.Equal("done", st.Tasks[0].State); Assert.Equal(20, Assert.Single(st.Rewards).Minutes); Assert.Equal(30, st.MinutesLeft);
+        Send(new() { Cmd = "reward", Value = f.State.Requests.First(r => r.Task == "one").Id, Password = "secret1" }); Assert.Single(f.ById("dan").Tasks);         // חד-פעמית נמחקה
+
+        // נגמר הזמן: משתמשים בפרס ממסך הכניסה, רק עם הסיסמה
+        Run(31 * 60); Assert.True(Poll().NeedsLogin); var no = Login("dan", "1111"); Assert.True(no.Denied); Assert.Equal(2, no.Rewards.Count); var id = no.Rewards.First(r => r.Minutes == 20).Id;
+        Assert.False(Send(new() { Cmd = "usereward", UserId = "dan", Password = "bad", Value = id }).Ok); Assert.False(Send(new() { Cmd = "usereward", UserId = "noa", Password = "2222", Value = id }).Ok);
+        Assert.True(Send(new() { Cmd = "usereward", UserId = "dan", Password = "1111", Value = id }).Ok); Assert.True(Login("dan", "1111").Ok); Assert.InRange(Poll().MinutesLeft!.Value, 19, 20);
+        Assert.False(Send(new() { Cmd = "usereward", Value = id }).Ok);
+        now = now.AddDays(1); Login("dan", "1111"); Assert.Equal("", f.TaskState(dan, dan.Tasks[0], now)); Assert.InRange(f.Evaluate(dan, now).MinutesLeft ?? -1, 0, 20);     // הפרס היומי לא עובר למחר
+        Send(new() { Cmd = "unreward", Value = f.Unused(dan).Single().Id, Password = "secret1" }); Assert.Empty(f.Unused(dan));
+        now = now.AddDays(10); f.Prune(now); Assert.Empty(f.State.Rewards);
+    }
+
+    [Fact] public void Rewards_DoNotOpenClosedHoursAndAreKept()
+    {
+        f.State.Rewards.Add(new() { Id = "r", UserId = "dan", Text = "x", Minutes = 20, Day = f.DayOf(now) }); Login("dan", "1111");
+        Assert.Contains("לשמור", Send(new() { Cmd = "usereward", Value = "r" }).Error);       // אין מכסה: אין במה להשתמש
+        for (int d = 0; d < 7; d++) { dan.DailyMinutes[d] = 30; dan.Hours[d] = []; } Run(5);
+        Assert.Contains("נשמר", Send(new() { Cmd = "usereward", UserId = "dan", Password = "1111", Value = "r" }).Error); Assert.Single(f.Unused(dan));
+        f.SetOverride(f.State.Locks, "*", 60, "נעילה", now); dan.Hours.Clear(); Assert.False(Send(new() { Cmd = "usereward", UserId = "dan", Password = "1111", Value = "r" }).Ok); Assert.Single(f.Unused(dan));
+        f.ChangeId(dan, "d2"); Assert.Single(f.Unused(dan)); Assert.Throws<UserError>(() => { dan.Tasks = [new() { Name = "a", Minutes = 0 }]; f.SaveUser(dan, null, now); });
+        f.Forget(dan); Assert.Empty(f.State.Rewards);
+    }
 }

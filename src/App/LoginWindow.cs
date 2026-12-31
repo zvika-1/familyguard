@@ -102,13 +102,13 @@ public class LoginWindow : CoverWindow
     {
         var r = await _c.Client.Send(new() { Cmd = "login", UserId = u.Id, Password = pw, On = homework });
         if (r.Ok) { await _c.Poll(); return; }
-        if (r.Denied) { NoTime(u, pw, r.Error!, homework); return; }
+        if (r.Denied) { NoTime(u, pw, r.Error!, homework, r.Rewards); return; }
         if (extra is null) { _st.LoginMessage = r.Error; Choose(); }
         err.Text = r.Error;
     }
 
     /// <summary>הסיסמה נכונה אבל אסור להיכנס עכשיו: מבקשים עוד זמן, או שהורה מאשר במקום.</summary>
-    void NoTime(LoginUser u, string pw, string reason, bool homework)
+    void NoTime(LoginUser u, string pw, string reason, bool homework, List<RewardInfo> rewards)
     {
         _choosing = false;
         var why = Input("למה צריך עוד זמן? (לא חובה)", 300); var sent = Text("", "Accent");
@@ -127,6 +127,18 @@ public class LoginWindow : CoverWindow
                 })),
             Card(Text("הורה ליד המחשב?", bold: true), pp, err, Row(Add(15), Add(30), Add(60))),
             Button("חזרה", Choose));
+        if (rewards.Count > 0)
+        {
+            var note = Text("", "Danger"); var row = Row();
+            foreach (var w in rewards.Take(4)) row.Children.Add(Button($"{w.Minutes} דק׳ · {w.Text}", async () =>
+            {
+                var g = await _c.Client.Send(new() { Cmd = "usereward", UserId = u.Id, Password = pw, Value = w.Id });
+                if (!g.Ok) { note.Text = g.Error; return; }
+                await Enter(u, pw, note, null, homework);
+            }, Look.Primary));
+            foreach (var b in row.Children) b.Margin = new(0, 3, 8, 3);
+            col.Children.Insert(1, Card(Text("יש לך פרסים. להשתמש באחד מהם?", bold: true), row, note));
+        }
         if (u.Homework && !homework) col.Children.Insert(1, Button("כניסה לשיעורי בית", () => Enter(u, pw, err, null, true), Look.Primary));
         col.Width = 460; _body.Content = col;
     }

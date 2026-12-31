@@ -98,7 +98,7 @@ public class Family(FamilyConfig config, FamilyState state)
         if (kind == GrantKind.App && string.IsNullOrWhiteSpace(value)) throw new UserError("חסר שם תוכנה");
         if (kind == GrantKind.Site) value = CheckSite(value);
         State.Grants.Add(new() { UserId = u.Id, Kind = kind, Value = value, Until = now.AddMinutes(minutes) });
-        State.Requests.RemoveAll(r => r.UserId == u.Id && r.Kind == kind && (kind is not (GrantKind.App or GrantKind.Site) || r.Value == value));
+        State.Requests.RemoveAll(r => r.UserId == u.Id && r.Task == "" && r.Kind == kind && (kind is not (GrantKind.App or GrantKind.Site) || r.Value == value));
         Audit(u.DisplayName, $"אושר: {KindName(kind)} {(kind == GrantKind.App ? AppName(value) : value)} ל-{minutes} דקות", now);
     }
 
@@ -115,13 +115,62 @@ public class Family(FamilyConfig config, FamilyState state)
             value = CheckSite(value);
         }
         else if (kind == GrantKind.Images) (link, value) = (LinkOf(value), "");
-        State.Requests.RemoveAll(r => r.UserId == u.Id && r.Kind == kind);   // בקשה אחת פתוחה מכל סוג
+        State.Requests.RemoveAll(r => r.UserId == u.Id && r.Task == "" && r.Kind == kind);   // בקשה אחת פתוחה מכל סוג
         State.Requests.Add(new()
         {
             Link = link,
             UserId = u.Id, UserName = u.DisplayName, Kind = kind, At = now, Minutes = minutes is > 0 and <= 1440 ? minutes : 0,
             Value = Cut(value, 100), Reason = Cut(reason, 300)
         });
+    }
+
+    // ---------- משימות ופרסים ----------
+
+    public string TaskState(UserPolicy u, Chore t, DateTimeOffset now) =>
+        State.Requests.Any(r => r.UserId == u.Id && r.Task == t.Id) ? "pending" : State.Rewards.Any(r => r.UserId == u.Id && r.TaskId == t.Id && r.Day == DayOf(now)) ? "done" : "";
+    public List<Reward> Unused(UserPolicy u) => State.Rewards.Where(r => r.UserId == u.Id && r.UsedDay == "").OrderBy(r => r.Day).ToList();
+
+    public void TaskDone(UserPolicy u, string? id, DateTimeOffset now)
+    {
+        var t = u.Tasks.FirstOrDefault(t => t.Id == id) ?? throw new UserError("המשימה כבר לא קיימת");
+        if (TaskState(u, t, now) is { Length: > 0 } s) throw new UserError(s == "pending" ? "המשימה כבר ממתינה לאישור ההורים" : "המשימה כבר אושרה היום");
+        State.Requests.Add(new() { UserId = u.Id, UserName = u.DisplayName, Kind = GrantKind.Time, Task = t.Id, Reason = t.Name, Minutes = t.Minutes, At = now });
+        Audit(u.DisplayName, $"דיווח על משימה: {t.Name}", now);
+    }
+
+    /// <summary>הורה מאשר שהמשימה נעשתה.</summary>
+    public Reward GiveReward(string? requestId, DateTimeOffset now)
+    {
+        var q = State.Requests.FirstOrDefault(r => r.Id == requestId && r.Task != "") ?? throw new UserError("הבקשה כבר טופלה");
+        var u = ById(q.UserId);
+        var r = new Reward { UserId = u.Id, TaskId = q.Task, Text = q.Reason, Minutes = Math.Clamp(q.Minutes, 1, 1440), Day = DayOf(q.At) };
+        State.Rewards.Add(r); State.Requests.Remove(q); u.Tasks.RemoveAll(t => t.Once && t.Id == q.Task);
+        Audit(u.DisplayName, $"פרס על {r.Text}: {r.Minutes} דקות", now);
+        return r;
+    }
+
+    public void DropReward(string? id, DateTimeOffset now)
+    {
+        if (State.Rewards.FirstOrDefault(r => r.Id == id) is not { } r) return;
+        State.Rewards.Remove(r); Audit(ById(r.UserId).DisplayName, $"פרס בוטל: {r.Text}", now);
+    }
+
+    /// <summary>הפרס מגדיל את המכסה של היום. לא פותח שעות סגורות, שבת או נעילה, ואז הוא נשאר לפעם אחרת.</summary>
+    public void UseReward(UserPolicy u, string? id, DateTimeOffset now)
+    {
+        var r = Unused(u).FirstOrDefault(r => r.Id == id) ?? throw new UserError("כבר השתמשת בפרס הזה");
+        var local = TimeZoneInfo.ConvertTime(now, Zone).DateTime;
+        if (!u.Enabled || u.WeeklyMinutes is null && !u.DailyMinutes.ContainsKey(HebrewDays.Index(u, local))) throw new UserError("היום אין לך הגבלת זמן, ולכן כדאי לשמור את הפרס");
+        r.UsedDay = DayOf(now);
+        if (Evaluate(u, now) is { Allowed: false } or { Limited: true }) { var why = Evaluate(u, now).Reason; r.UsedDay = ""; throw new UserError($"הפרס לא יעזור עכשיו: {why}. הוא נשמר לפעם אחרת"); }
+        Audit(u.DisplayName, $"שימוש בפרס: {r.Minutes} דקות", now);
+    }
+
+    static List<Chore> CheckTasks(List<Chore>? l)
+    {
+        l = (l ?? []).Where(t => !string.IsNullOrWhiteSpace(t.Name)).Take(20).ToList();
+        foreach (var t in l) { t.Name = Cut(t.Name.Trim(), 60); if (t.Minutes is < 1 or > 600) throw new UserError($"המשימה \"{t.Name}\": צריך מספר דקות בין 1 ל-600"); }
+        return l;
     }
 
     public void SetOverride(List<Override> list, string userId, int minutes, string what, DateTimeOffset now)
@@ -185,6 +234,7 @@ public class Family(FamilyConfig config, FamilyState state)
         foreach (var r in u.Hours.Values.SelectMany(x => x))
             if (r.Start < 0 || r.End > 1440 || r.Start >= r.End) throw new UserError("טווח שעות לא תקין");
         if (u.ShabbatBefore is < 0 or > 1440 || u.ShabbatAfter is < 0 or > 1440) throw new UserError("זמני שבת: צריך מספר דקות בין 0 ל-1440");
+        u.Tasks = CheckTasks(u.Tasks);
         (u.BlockedSites, u.AllowedSites) = (CheckSites(u.BlockedSites), CheckSites(u.AllowedSites));
         if (u.Sites == SiteMode.Only && u.AllowedSites.Count == 0) throw new UserError("אתרים: צריך לכתוב לפחות אתר אחד ברשימת המותרים");
         if (string.IsNullOrEmpty(password)) password = null;
@@ -218,7 +268,7 @@ public class Family(FamilyConfig config, FamilyState state)
         Config.UserHashes.Remove(u.Id);
         State.Usage.Remove(u.Id);
         State.Requests.RemoveAll(r => r.UserId == u.Id);
-        State.Grants.RemoveAll(g => g.UserId == u.Id);
+        State.Grants.RemoveAll(g => g.UserId == u.Id); State.Rewards.RemoveAll(r => r.UserId == u.Id);
         foreach (var l in new[] { State.Pauses, State.Locks, State.NoInternet }) l.RemoveAll(o => o.UserId == u.Id);
     }
 
@@ -228,6 +278,7 @@ public class Family(FamilyConfig config, FamilyState state)
         if (State.Usage.Remove(u.Id, out var d)) State.Usage[id] = d;
         foreach (var g in State.Grants) if (g.UserId == u.Id) g.UserId = id;
         foreach (var r in State.Requests) if (r.UserId == u.Id) r.UserId = id;
+        foreach (var r in State.Rewards) if (r.UserId == u.Id) r.UserId = id;
         foreach (var o in State.Pauses.Concat(State.Locks).Concat(State.NoInternet)) if (o.UserId == u.Id) o.UserId = id;
         u.Id = id;
     }
@@ -275,7 +326,9 @@ public class Family(FamilyConfig config, FamilyState state)
         foreach (var days in State.Usage.Values)
             foreach (var d in days.Keys.Where(k => string.CompareOrdinal(k, key) < 0).ToList()) days.Remove(d);
         State.Audit.RemoveAll(a => a.At < limit);
-        State.Requests.RemoveAll(r => r.At < now.AddDays(-1));
+        State.Requests.RemoveAll(r => r.At < now.AddDays(r.Task == "" ? -1 : -7));      // על משימה אפשר לאשר גם אחרי כמה ימים
+        var used = DayOf(now.AddDays(-8));                      // נחוץ לחישוב השבועי
+        State.Rewards.RemoveAll(r => string.CompareOrdinal(r.Day, key) < 0 || r.UsedDay != "" && string.CompareOrdinal(r.UsedDay, used) < 0);
         State.Grants.RemoveAll(g => g.Until < now);
         foreach (var l in new[] { State.Pauses, State.Locks, State.NoInternet }) l.RemoveAll(o => o.Until < now);
     }

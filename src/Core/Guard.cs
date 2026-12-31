@@ -255,13 +255,11 @@ public class Guard(Family family, IPlatform os, Action saveConfig, Action saveSt
             case "login": return Login(r, live, now);
             case "logout": SignOut(live, null, "יציאה", now); saveState(); return new();
             case "request":
-                if (me is null)                     // ממסך הכניסה, אחרי שנגמר הזמן: מזדהים בסיסמה
-                {
-                    me = family.ById(r.UserId);
-                    family.CheckUser(me, r.Password, now);
-                }
+                me ??= ByPassword(r, now);
                 family.AddRequest(me, r.Kind, r.Value ?? "", r.Text ?? "", now, r.Minutes);
                 saveState(); return new();
+            case "taskdone": family.TaskDone(me ?? throw new UserError("צריך להיכנס קודם"), r.Value, now); saveState(); return new();
+            case "usereward": family.UseReward(me ?? ByPassword(r, now), r.Value, now); live.LastLeft = null; saveState(); return new();
             case "images":                          // המסך מדווח: הבדיקה פועלת, כמה הוסתרו, ומה התקלה אם יש
                 if (me is null || PolicyEngine.Images(me, family.State, now) == ImageLevel.Off) return new();
                 (live.ImagesSeen, live.ImagesText) = (now, string.IsNullOrWhiteSpace(r.Text) ? null : r.Text.Trim()[..Math.Min(200, r.Text.Trim().Length)]);
@@ -290,6 +288,11 @@ public class Guard(Family family, IPlatform os, Action saveConfig, Action saveSt
             case "view": if (AppsWanted.CurrentCount == 0) AppsWanted.Release(); break;
             case "grant": family.Grant(r.UserId ?? me?.Id ?? "", r.Kind, r.Value ?? "", r.Minutes, now); break;
             case "deny": family.State.Requests.RemoveAll(q => q.Id == r.Value); break;
+            case "reward":
+                var w = family.GiveReward(r.Value, now);
+                foreach (var l in _live.Values.Where(l => l.UserId == w.UserId)) l.Notices.Add(RewardText(w));
+                break;
+            case "unreward": family.DropReward(r.Value, now); break;
             case "allowsite": family.KeepSite(r.UserId ?? "", r.Value ?? "", true, now); break;
             case "blocksite": family.KeepSite(r.UserId ?? "", r.Value ?? "", false, now); break;
             case "network": family.MarkNetwork(r.UserId, r.Text, r.Value, r.On, now); break;
@@ -327,7 +330,7 @@ public class Guard(Family family, IPlatform os, Action saveConfig, Action saveSt
             if (r.On && !u.CanChooseHomework && !u.HomeworkMode) throw new UserError("ההורים עוד לא בחרו תוכנות לשיעורי בית");
             bool homework = r.On && u.CanChooseHomework;
             var d = family.Evaluate(homework ? u.InHomework() : u, now);
-            if (!d.Allowed) return new() { Ok = false, Denied = true, Error = d.Reason };
+            if (!d.Allowed) return new() { Ok = false, Denied = true, Error = d.Reason, Rewards = Rewards(u) };
             (live.UserId, live.Message, live.LastLeft, live.Limited, live.Theme, live.Homework) = (u.Id, null, null, false, u.Theme, homework);
             family.Audit(u.DisplayName, homework ? "כניסה לשיעורי בית" : "כניסה", now);
         }
@@ -336,6 +339,11 @@ public class Guard(Family family, IPlatform os, Action saveConfig, Action saveSt
         saveState();
         return new();
     }
+
+    /// <summary>ממסך הכניסה, אחרי שנגמר הזמן: מזדהים בסיסמה.</summary>
+    UserPolicy ByPassword(Request r, DateTimeOffset now) { var u = family.ById(r.UserId); family.CheckUser(u, r.Password, now); return u; }
+    List<RewardInfo> Rewards(UserPolicy u) => family.Unused(u).Select(r => new RewardInfo(r.Id, r.Text, r.Minutes)).ToList();
+    static string RewardText(Reward r) => $"כל הכבוד! ההורים אישרו: {r.Text}. קיבלת {r.Minutes} דקות, ואפשר להשתמש בהן מתי שתרצו";
 
     void Save() { saveConfig(); saveState(); }
 
@@ -369,7 +377,8 @@ public class Guard(Family family, IPlatform os, Action saveConfig, Action saveSt
         if (me is { HomeworkMode: true, Role: not Role.Parent } && d is { Paused: false, Limited: false }) st.Homework = "מצב שיעורי בית" + (me.HomeworkCounts ? "" : ". הזמן לא נספר");
         st.UsedToday = family.UsedToday(me, now);
         (st.Images, st.HidesImages) = (PolicyEngine.Images(me, family.State, now), me.Role != Role.Parent && me.Images != ImageLevel.Off);
-        st.RequestPending = family.State.Requests.Any(q => q.UserId == me.Id);
+        st.RequestPending = family.State.Requests.Any(q => q.UserId == me.Id && q.Task == "");
+        (st.Tasks, st.Rewards) = (me.Tasks.Select(t => new TaskInfo(t.Id, t.Name, t.Minutes, family.TaskState(me, t, now))).ToList(), Rewards(me));
         return st;
     }
 
@@ -396,6 +405,8 @@ public class Guard(Family family, IPlatform os, Action saveConfig, Action saveSt
     /// <summary>שינוי שהגיע מהטלפון או ממחשב אחר: מספרים לילד על תשובה לבקשה שלו.</summary>
     internal void OnRemote(string path, string? json, string? before)
     {
+        if (path.StartsWith("rewards/") && json is not null && before is null && Json.From<Reward>(json) is { UsedDay: "" } w)
+            foreach (var l in _live.Values.Where(l => l.UserId == w.UserId)) l.Notices.Add(RewardText(w));
         if (!path.StartsWith("grants/") || json is null || before is not null) return;
         var g = Json.From<Grant>(json);
         if (g.Until <= DateTimeOffset.UtcNow || family.Config.Users.FirstOrDefault(u => u.Id == g.UserId) is not { } user) return;

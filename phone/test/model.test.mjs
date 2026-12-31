@@ -33,6 +33,11 @@ test('דוח', () => {
   const r = M.report({ '2026-12-23': { a: { p: '{"Minutes":10,"Apps":{"x.exe":3}}', q: '{"Minutes":5,"Apps":{"x.exe":4,"y.exe":9}}' } } }, 'a', 7, new Date(2026, 11, 23, 12));
   assert.equal(r.total, 15); assert.deepEqual(r.apps, [['y.exe', 9], ['x.exe', 7]]);
 });
+test('פרס ומה שכבר נראה', () => {
+  const S = { users: [{ Policy: { Id: 'a', Tasks: [{ Id: 't', Once: true }, { Id: 'k' }] }, Hash: 'h' }] }, q = { Id: 'q', UserId: 'a', Task: 't', Reason: 'כלים', Minutes: 20, At: '2026-12-23T10:00:00Z' };
+  const w = M.reward(S, q), u = JSON.parse(w['users/a']); assert.equal(w['requests/q'], null); assert.deepEqual([u.Hash, u.Policy.Tasks], ['h', [{ Id: 'k' }]]); assert.ok(!('users/a' in M.reward(S, { ...q, Task: 'k' })));
+  assert.deepEqual(M.known({ requests: { q: JSON.stringify(q) }, alerts: { p: JSON.stringify([{ At: '1', Text: 'x' }]), z: 'bad' } }), ['r|q|2026-12-23T10:00:00Z', 'a|p|1|x']); assert.deepEqual(M.known(null), []);
+});
 test('זמני שבת', () => {
   assert.match(M.coming('ירושלים', new Date(2026, 11, 23)), /כניסה 1[56]:\d\d, יציאה 17:\d\d/); assert.equal(M.city('לא קיים').name, 'ירושלים');
   assert.match(M.coming('תל אביב', new Date(2027, 5, 20)), /כניסה 19:[23]\d, יציאה 20:3\d/);

@@ -14,6 +14,7 @@ public static class SyncMap
         d["settings"] = Json.To(new SettingsNode { WarnMinutes = f.Config.WarnMinutes, SignOutOnAway = f.Config.SignOutOnAway, City = f.Config.City, Networks = f.Config.Networks });
         foreach (var g in f.State.Grants) d["grants/" + g.Id] = Json.To(g);
         foreach (var r in f.State.Requests) d["requests/" + r.Id] = Json.To(r);
+        foreach (var r in f.State.Rewards) d["rewards/" + r.Id] = Json.To(r);
         foreach (var (k, list) in Lists(f)) foreach (var o in list) d[$"overrides/{k}/{o.UserId}"] = Json.To(o);
         return d;
     }
@@ -31,6 +32,7 @@ public static class SyncMap
                 "settings" => Json.To(Json.From<SettingsNode>(json)),
                 "grants" => Json.From<Grant>(json) is var g && g.Id == path[7..] ? Json.To(g) : null,
                 "requests" => Json.From<TimeRequest>(json) is var r && r.Id == path[9..] ? Json.To(r) : null,
+                "rewards" => Json.From<Reward>(json) is var w && w.Id == path[8..] && w.Minutes is > 0 and <= 1440 && w.UsedDay is not null && w.Day is not null ? Json.To(w) : null,
                 "overrides" => Json.From<Override>(json) is var o && path.EndsWith("/" + o.UserId) ? Json.To(o) : null,
                 _ => null
             };
@@ -39,7 +41,7 @@ public static class SyncMap
     }
 
     static bool Valid(UserPolicy p) =>
-        !string.IsNullOrWhiteSpace(p.DisplayName) && p.TimeUpList is not null && p.Apps is not null && p.HomeworkApps is not null && p.BlockedTopics is not null && p.BlockedSites is not null && p.AllowedSites is not null && p.ShabbatBefore is null or (>= 0 and <= 1440) && p.ShabbatAfter is null or (>= 0 and <= 1440) && p.Hours.All(h => h.Key is >= 0 and < 7 && h.Value.All(r => r.Start >= 0 && r.End <= 1440 && r.Start < r.End));
+        !string.IsNullOrWhiteSpace(p.DisplayName) && p.TimeUpList is not null && p.Tasks is not null && p.Apps is not null && p.HomeworkApps is not null && p.BlockedTopics is not null && p.BlockedSites is not null && p.AllowedSites is not null && p.ShabbatBefore is null or (>= 0 and <= 1440) && p.ShabbatAfter is null or (>= 0 and <= 1440) && p.Hours.All(h => h.Key is >= 0 and < 7 && h.Value.All(r => r.Start >= 0 && r.End <= 1440 && r.Start < r.End));
 
     public static void Import(Family f, string path, string? json)
     {
@@ -60,6 +62,7 @@ public static class SyncMap
                 break;
             case "grants": Put(f.State.Grants, g => g.Id == id, json); break;
             case "requests": Put(f.State.Requests, r => r.Id == id, json); break;
+            case "rewards": Put(f.State.Rewards, r => r.Id == id, json); break;
             case "overrides":
                 var kind = path.Split('/')[1];
                 foreach (var (k, list) in Lists(f)) if (k == kind) Put(list, o => o.UserId == id, json);

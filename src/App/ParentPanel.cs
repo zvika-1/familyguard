@@ -37,6 +37,9 @@ public class ParentPanel : DockPanel
         return res.Ok;
     }
 
+    /// <summary>בלי לבנות את המסך מחדש, כדי לא לאבד מה שעוד לא נשמר בעריכה.</summary>
+    async Task<bool> Quiet(Request r) { r.Password = _pw; var res = await _client.Send(r); if (res.Parent is not null) _v = res.Parent; if (!res.Ok) { _msg.Res(TextBlock.ForegroundProperty, "Danger"); _msg.Text = res.Error; } return res.Ok; }
+
     public void Show(int tab, UserPolicy? edit = null) { (_tab, _edit) = (tab, edit is null ? null : Json.From<UserPolicy>(Json.To(edit))); _msg.Text = ""; Render(); }
 
     void Render()
@@ -65,6 +68,11 @@ public class ParentPanel : DockPanel
         var col = Col();
         foreach (var q in _v.State.Requests)
         {
+            if (q.Task != "")
+            {
+                var done = Card(Text($"{q.UserName} סיים/ה משימה: {q.Reason}", bold: true), Row(Button($"אישור הפרס, {q.Minutes} דקות", () => Do(new() { Cmd = "reward", Value = q.Id }, "הפרס נשלח"), Look.Primary), Button("דחייה", () => Do(new() { Cmd = "deny", Value = q.Id }, "נדחה"), Look.Danger)));
+                done.Res(Border.BorderBrushProperty, "Accent"); done.BorderThickness = new(2); col.Children.Add(done); continue;
+            }
             Button Yes(int m) => Button($"{m} דקות", () => Do(new() { Cmd = "grant", UserId = q.UserId, Kind = q.Kind, Value = q.Value, Minutes = m }, "אושר"), Look.Primary);
             var card = Card(Text($"{q.UserName} מבקש/ת: {Core.Family.KindName(q.Kind)} {(q.Kind == GrantKind.App ? AppNames.Of(_v.State, q.Value) : q.Value)}{(q.Minutes > 0 ? $", {q.Minutes} דקות" : "")}", bold: true),
                 Text(q.Reason == "" ? "בלי הסבר" : q.Reason, "Muted"), Row(Yes(15), Yes(30), Yes(60), Button("לתמיד", () => Do(new() { Cmd = "allowsite", UserId = q.UserId, Value = q.Value }, "האתר אושר לתמיד")), Button("דחייה", () => Do(new() { Cmd = "deny", Value = q.Id }, "נדחה"), Look.Danger)));
@@ -92,11 +100,12 @@ public class ParentPanel : DockPanel
         foreach (var u in _v.Users)
         {
             var used = PolicyEngine.Usage(_v.State, u.Id, PolicyEngine.DayKey(DateTime.Now)).Minutes;
-            var limit = u.DailyMinutes.TryGetValue(HebrewDays.Index(u, DateTime.Now), out var m) ? $" מתוך {Dur(m)}" : "";
+            var limit = u.DailyMinutes.TryGetValue(HebrewDays.Index(u, DateTime.Now), out var m) ? $" מתוך {Dur(m + PolicyEngine.Bonus(_v.State, u.Id, PolicyEngine.DayKey(DateTime.Now)))}" : "";
             var role = u.Role switch { Role.Guest => " (אורח)", Role.Parent => " (הורה)", _ => "" };
             var card = Card(Text(u.DisplayName + role, bold: true),
                 Muted($"היום: {Dur(used)}{limit}" + (u.WeeklyMinutes is { } wk ? $" · השבוע: {Dur(PolicyEngine.WeekMinutes(_v.State, u.Id, DateTime.Now))} מתוך {Dur(wk)}" : "") + (u.InternetEnabled ? u.Sites switch { SiteMode.Off => u.Role == Role.Parent ? "" : " · אתרים: בלי סינון", SiteMode.Only => " · רק אתרים מהרשימה", _ => " · אתרים מסוננים" } : " · בלי אינטרנט") + (u.HomeworkMode ? " · מצב שיעורי בית" : "") + (u.Enabled ? "" : " · ההגבלות כבויות")));
             var inner = (StackPanel)card.Child!;
+            if (_v.State.Rewards.Where(r => r.UserId == u.Id && r.UsedDay == "").Sum(r => r.Minutes) is > 0 and var saved) inner.Children.Add(Muted($"פרסים שעוד לא נוצלו: {Dur(saved)}"));
             if (u.Role != Role.Guest && !_v.WithPassword.Contains(u.Id)) inner.Children.Add(Text("עוד לא נקבעה סיסמה. קבעו אותה בהגדרות.", "Danger", "SmallSize"));
             if (u.Role != Role.Parent)
             {
@@ -214,6 +223,15 @@ public class ParentPanel : DockPanel
         var apps = new AppPicker(_v.State, u.Apps, minutes: true);
         var hw = Check("מצב שיעורי בית דלוק תמיד", u.HomeworkMode); var hwNet = Check("האינטרנט מנותק", u.HomeworkNoInternet); var hwCount = Check("הזמן נספר בזמן השימוש היומי והשבועי", u.HomeworkCounts);
         var hwApps = new AppPicker(_v.State, u.HomeworkApps);
+        // משימות ופרסים
+        var tasks = new List<(Chore T, TextBox Name, TextBox Min, CheckBox Once)>(); var taskRows = Col(); taskRows.Spacing = 4;
+        void AddTask(Chore t)
+        {
+            var x = (T: t, Name: Input("למשל: סידור החדר", 230, text: t.Name), Min: Input("15", 60, text: t.Minutes.ToString()), Once: Check("פעם אחת", t.Once)); tasks.Add(x);
+            Control row = null!; row = Row(x.Name, x.Min, Text("דקות"), x.Once, Button("✕", () => { tasks.Remove(x); taskRows.Children.Remove(row); })); taskRows.Children.Add(row);
+        }
+        foreach (var t in u.Tasks) AddTask(t);
+        var prizes = Col(); foreach (var r in _v.State.Rewards.Where(r => r.UserId == u.Id && r.UsedDay == "")) { Control row = null!; row = Row(Text($"{r.Text}: {r.Minutes} דק׳"), Button("ביטול הפרס", async () => { if (await Quiet(new() { Cmd = "unreward", Value = r.Id })) prizes.Children.Remove(row); })); prizes.Children.Add(row); }
         // כניסת שבת וצאת שבת
         var before = Check("ביום שישי, סוף השימוש לפני כניסת שבת:", u.ShabbatBefore is not null); var beforeMin = Input("30", 80, text: (u.ShabbatBefore ?? 30).ToString());
         var after = Check("במוצאי שבת, תחילת השימוש אחרי צאת שבת:", u.ShabbatAfter is not null); var afterMin = Input("30", 80, text: (u.ShabbatAfter ?? 30).ToString());
@@ -249,6 +267,8 @@ public class ParentPanel : DockPanel
                 List<string> Lines(TextBox t) => (t.Text ?? "").Split(['\n', '\r', ',', ' '], StringSplitOptions.RemoveEmptyEntries).ToList();
                 (u.AllowedSites, u.BlockedSites) = (Lines(yes), Lines(no));
                 u.Images = (ImageLevel)images.SelectedIndex;
+                foreach (var x in tasks) (x.T.Name, x.T.Minutes, x.T.Once) = ((x.Name.Text ?? "").Trim(), Num(x.Min.Text, "משימות") ?? throw new UserError("משימות: צריך לכתוב כמה דקות"), x.Once.IsChecked == true);
+                u.Tasks = tasks.Select(x => x.T).Where(t => t.Name != "").ToList();
                 u.HomeworkMode = hw.IsChecked == true;
                 (u.HomeworkApps, u.HomeworkNoInternet, u.HomeworkCounts) = (hwApps.Exes, hwNet.IsChecked == true, hwCount.IsChecked == true);
                 if (u.HomeworkMode && u.HomeworkApps.Count == 0) throw new UserError("שיעורי בית: צריך לבחור לפחות תוכנה אחת");
@@ -275,6 +295,7 @@ public class ParentPanel : DockPanel
             Card(Text("תמונות", bold: true), images, Muted("בודק את מה שמוצג על המסך, בכל דפדפן ובכל תוכנה, ומכסה תמונות שנראות לא מתאימות. הבדיקה במחשב עצמו: שום תמונה לא נשמרת ולא נשלחת. הבדיקה לא מושלמת: לפעמים תמונה רגילה תוסתר, לפעמים תמונה תחמוק, ותמונה חדשה עלולה להיראות לרגע לפני שהיא מוסתרת.")),
             Card(Text("תוכנות", bold: true), Muted("בלי מספר דקות התוכנה חסומה לגמרי."), apps),
             Card(Text("שיעורי בית", bold: true), Muted("רק התוכנות שתבחרו כאן נפתחות. אחרי שתבחרו, הילד יוכל להיכנס לשיעורי בית בעצמו ולחזור. אם הזמן לא נספר, אפשר להמשיך בשיעורי בית גם כשזמן השימוש נגמר, בתוך שעות הפעילות."), hwApps, hwNet, hwCount, hw),
+            Card(Text("משימות ופרסים", bold: true), Muted("הילד מסמן \"עשיתי\", אתם מאשרים, והדקות נשמרות לו עד שיבחר להשתמש בהן. הן נוספות למכסה היומית והשבועית של אותו יום, ולא פותחות שעות סגורות, שבת או נעילה."), taskRows, Button("הוספת משימה", () => AddTask(new())), prizes),
             del);
         return (res, Row(Button("שמירה", Save, Look.Primary), Button("ביטול", () => Show(0))));
     }
