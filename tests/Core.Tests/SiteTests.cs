@@ -71,10 +71,13 @@ public class SiteTests
         var n = new byte[2]; await s.ReadExactlyAsync(n); var b = new byte[n[0] << 8 | n[1]]; await s.ReadExactlyAsync(b); return b;
     }
 
+    /// <summary>אותו מספר יציאה צריך להיות פנוי גם ב-UDP וגם ב-TCP. תפוס? מנסים מספר אחר.</summary>
+    static T AnyPort<T>(Func<T> open) { for (int i = 0; ; i++) try { return open(); } catch (SocketException) when (i < 100) { } }
+
     /// <summary>שרת מדומה: עונה 9.9.9.N, כאשר N הוא אורך השם, לשעה שלמה.</summary>
     static (UdpClient, TcpListener) FakeUpstream(List<string> asked)
     {
-        var u = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0)); var l = new TcpListener(IPAddress.Loopback, ((IPEndPoint)u.Client.LocalEndPoint!).Port); l.Start();
+        var (u, l) = AnyPort(() => { var x = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0)); var y = new TcpListener(IPAddress.Loopback, ((IPEndPoint)x.Client.LocalEndPoint!).Port); try { y.Start(); } catch { x.Dispose(); throw; } return (x, y); });
         byte[] Reply(byte[] q)
         {
             var name = ""; for (int i = 12; q[i] != 0; i += q[i] + 1) name += (name == "" ? "" : ".") + Encoding.ASCII.GetString(q, i + 1, q[i]);
@@ -90,7 +93,7 @@ public class SiteTests
     {
         var asked = new List<string>(); var (up, upTcp) = FakeUpstream(asked); var at = (IPEndPoint)up.Client.LocalEndPoint!; var dead = new IPEndPoint(IPAddress.Loopback, 1);
         using var dns = new DnsFilter(() => [dead, at], (h, _) => h == "bad.com" ? SiteAnswer.Block : h == "www.google.com" ? new(SiteAction.Redirect, "safe.example") : SiteAnswer.Allow, _ => { });
-        dns.Start(IPAddress.Loopback, 0); int p = dns.Port;
+        AnyPort(() => { dns.Start(IPAddress.Loopback, 0); return 0; }); int p = dns.Port;
         foreach (var ask in new Func<int, byte[], Task<byte[]>>[] { Udp, Tcp })
         {
             var a = await ask(p, Q("good.com", 1)); Assert.Equal([0x12, 0x34], a[..2]); Assert.Equal([9, 9, 9, 8], a[^4..]); Assert.Equal([0, 0, 0, 60], a[^10..^6]);   // שעה קוצרה לדקה
@@ -106,7 +109,7 @@ public class SiteTests
 
     [Fact] public async Task DnsServer_NoNetworkMeansErrorNotOpen()
     {
-        using var dns = new DnsFilter(() => [], (_, _) => new(SiteAction.Redirect, "x.y"), _ => { }); dns.Start(IPAddress.Loopback, 0);
+        using var dns = new DnsFilter(() => [], (_, _) => new(SiteAction.Redirect, "x.y"), _ => { }); AnyPort(() => { dns.Start(IPAddress.Loopback, 0); return 0; });
         var a = await Udp(dns.Port, Q("www.google.com", 1)); Assert.Equal(2, a[3] & 15); Assert.Equal(0, a[7]);
     }
 
