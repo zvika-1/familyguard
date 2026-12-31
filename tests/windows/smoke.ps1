@@ -41,6 +41,10 @@ New-Item 'HKCU:\Software\Microsoft\Terminal Server Client' -Force | Out-Null
 Set-ItemProperty 'HKCU:\Software\Microsoft\Terminal Server Client' AuthenticationLevelOverride 0 -Type DWord
 cmdkey /generic:TERMSRV/127.0.0.2 /user:fgfam "/pass:$pw" | Out-Null
 New-Item C:\fgtmp -ItemType Directory -Force | Out-Null; icacls C:\fgtmp /grant 'fgfam:(OI)(CI)M' | Out-Null
+# תמונות לבדיקה מאוחרת. מורידים עכשיו, לפני שהאינטרנט נחסם
+$pic = 'https://s3.amazonaws.com/images.cocodataset.org'
+curl.exe -s -m 20 --retry 3 -o C:\fgtmp\man.jpg "$pic/train2017/000000056550.jpg"; curl.exe -s -m 20 --retry 3 -o C:\fgtmp\plain.jpg "$pic/val2017/000000397639.jpg"
+Check ((Get-Item C:\fgtmp\man.jpg).Length -gt 9000 -and (Get-Item C:\fgtmp\plain.jpg).Length -gt 9000) 'test pictures downloaded'
 'fgtest', 'fgfree' | ForEach-Object { Copy-Item "$env:SystemRoot\System32\PING.EXE" "C:\fgtmp\$_.exe" }
 $rdp = Start-Process mstsc '/v:127.0.0.2 /w:1280 /h:800' -PassThru
 function KidActive { [bool]((query user 2>$null) -match 'fgfam.*\sActive\s') }
@@ -178,8 +182,6 @@ Check (KidDo 'Send @{ Cmd = "login"; UserId = "noa"; Password = "2222" }').Ok 'c
 Parent @{ Cmd = 'grant'; UserId = 'noa'; Kind = 'Site'; Value = 'example.org'; Minutes = 15 } | Out-Null; Start-Sleep 5
 Check (KidWeb 'https://example.org') 'one approved site opens for her'; Check (-not (KidWeb 'https://example.com')) 'and nothing else does'
 # הסתרת תמונות: גבר בלי חולצה במטבח, ממאגר COCO הציבורי, ולידו תמונה בלי אנשים
-$pic = 'https://s3.amazonaws.com/images.cocodataset.org'
-curl.exe -s -m 20 --retry 3 -o C:\fgtmp\man.jpg "$pic/train2017/000000056550.jpg"; curl.exe -s -m 20 --retry 3 -o C:\fgtmp\plain.jpg "$pic/val2017/000000397639.jpg"
 Set-Content C:\fgtmp\pics.html '<title>pics</title><body style="margin:40px;background:#fff"><img id=a src=man.jpg style="height:360px"><div style="height:60px"></div><img src=plain.jpg style="height:200px">'
 KidDo 'Send @{ Cmd = "logout" }' | Out-Null
 $r = Parent @{ Cmd = 'saveuser'; User = @{ DisplayName = 'Dan'; Id = 'dan'; Images = 'Modest' } }; Check ($r.Ok) "picture level saved $($r.Error)"
