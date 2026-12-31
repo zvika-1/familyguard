@@ -196,13 +196,14 @@ if (@($k.list).Count -eq 0) {
   Look
   Add-Type -A System.Drawing; $i = [Drawing.Image]::FromFile('C:\fgtmp\windows-pictures.png'); $j = New-Object Drawing.Bitmap $i, 480, ([int](480 * $i.Height / $i.Width)); $ms = New-Object IO.MemoryStream; $j.Save($ms, [Drawing.Imaging.ImageFormat]::Jpeg); "note: shot64 $([Convert]::ToBase64String($ms.ToArray()))"
 }
-Start-Sleep 4; $k2 = KidDo $covers; "note: covers later $($k2.list -join ' | ')"
+Start-Sleep 4; $k2 = KidDo $covers; "note: covers later $($k2.list -join ' | ')"; Look
+$steady = KidDo ($covers + '; $n = 0; for ($i = 0; $i -lt 40; $i++) { $script:l = @(); [void][W.C]::EnumWindows($cb, 0); if ($script:l.Count -eq 1) { $n++ }; Start-Sleep -Milliseconds 150 }; $n'); $n = @($steady)[-1]; Check ($n -eq 40) "the cover never blinks ($n of 40 looks)"
 Check (@($k2.list).Count -eq 1 -and "$($k2.list)" -eq "$($k.list)") 'one steady cover, the other picture stays visible'
 Check ("$($k2.list)" -match 'aff=17') 'cover is invisible to our own capture'; Check ("$($k2.list)" -match 'through=True') 'clicks and scrolling pass through the cover'
 Check ("$($k2.list)" -match ',(\d+)x(\d+) ' -and [int]$Matches[2] -ge 355 -and [int]$Matches[2] -le 480) 'cover fits the picture'
 $p = (Parent @{ Cmd = 'view' }).Parent; Check (-not $p.ImageProblem) "picture filter reports it works $($p.ImageProblem)"
 Check (WaitFor 15 { (Parent @{ Cmd = 'view' }).Parent.State.Usage.dan.PSObject.Properties.Value.Images -ge 1 }) 'hidden pictures are counted'
-$app = Get-Process FamilyGuard.App -IncludeUserName | Where-Object UserName -like '*\fgfam' | Select-Object -First 1; $c1 = $app.TotalProcessorTime.TotalSeconds; Start-Sleep 6; $app.Refresh(); $load = [Math]::Round(($app.TotalProcessorTime.TotalSeconds - $c1) / 6 * 100); "note: app cpu on a still page $load% of one core, memory $([Math]::Round($app.WorkingSet64 / 1MB)) MB"; Check ($load -lt 15) 'a still page costs little'; if ($load -ge 15) { Look }
+$app = Get-Process FamilyGuard.App -IncludeUserName | Where-Object UserName -like '*\fgfam' | Select-Object -First 1; $c1 = $app.TotalProcessorTime.TotalSeconds; Start-Sleep 6; $app.Refresh(); $load = [Math]::Round(($app.TotalProcessorTime.TotalSeconds - $c1) / 6 * 100); "note: app cpu on a still page $load% of one core, memory $([Math]::Round($app.WorkingSet64 / 1MB)) MB"; Check ($load -lt 15) 'a still page costs little'
 Check (Parent @{ Cmd = 'grant'; UserId = 'dan'; Kind = 'Images'; Minutes = 15 }).Ok 'parent allows pictures for a while'
 Check (WaitFor 15 { @((KidDo $covers).list).Count -eq 0 }) 'the cover is gone'
 Get-Process chrome -IncludeUserName -ErrorAction SilentlyContinue | Where-Object UserName -like '*\fgfam' | Stop-Process -Force -ErrorAction SilentlyContinue

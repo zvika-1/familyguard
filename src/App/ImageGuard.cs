@@ -92,9 +92,11 @@ public sealed class ImageGuard(Controller c)
             }
             // מסך עומד לא אמור להיבדק שוב ושוב
             var eyes = OpenEyes(); var all = new Dictionary<Box, ImageScanner>();
+            string note = "";
             for (int i = 0; i < 20; i++, Thread.Sleep(200))
                 foreach (var (at, f) in eyes.Look())
                 {
+                    if (eyes is ScreenEyes e && e.Note != note) s.AppendLine($"  look {i} under: {note = e.Note}");
                     if (!all.TryGetValue(at, out var one)) all[at] = one = new(m);
                     one.Scan(f, ImageLevel.Modest, Environment.TickCount64); if (i > 0 && one.Checked.Count > 0) s.AppendLine($"  look {i} changed: " + string.Join(" ", one.Checked.Select(b => $"{b.X},{b.Y},{b.W}x{b.H}")) + $"; covers {one.Covers.Count}");
                 }
@@ -130,12 +132,13 @@ public sealed class ImageGuard(Controller c)
 public class PictureCover : Window
 {
     readonly TextBlock _text = new() { Text = "התמונה הוסתרה", Foreground = Brushes.White, FontSize = 14, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center };
+    public const string Name_ = "Family Guard - תמונה מוסתרת"; public const byte R = 0x4A, G = 0x55, B = 0x68;
     public Box At { get; private set; }
     public PictureCover()
     {
-        Title = "Family Guard - תמונה מוסתרת"; FlowDirection = FlowDirection.RightToLeft;
+        Title = Name_; FlowDirection = FlowDirection.RightToLeft;
         SystemDecorations = SystemDecorations.None; CanResize = false; ShowActivated = false; ShowInTaskbar = false; Topmost = true; Focusable = false;
-        this.Res(FontFamilyProperty, "Font"); MinWidth = MinHeight = 0; WindowStartupLocation = WindowStartupLocation.Manual; Background = new SolidColorBrush(Color.Parse("#4A5568")); Content = _text;
+        this.Res(FontFamilyProperty, "Font"); MinWidth = MinHeight = 0; WindowStartupLocation = WindowStartupLocation.Manual; Background = new SolidColorBrush(Color.FromRgb(R, G, B)); Content = _text;
         Closing += (_, e) => e.Cancel = e.CloseReason != WindowCloseReason.OSShutdown;
     }
 
@@ -177,7 +180,7 @@ public sealed class ScreenEyes : IEyes
         try
         {
             var at = new List<Box>(); EnumDisplayMonitors(0, 0, (nint _, nint _, ref Rect r, nint _) => { at.Add(Box.Of(r.L, r.T, r.R, r.B)); return true; }, 0);
-            var res = new List<(Box, Frame)>(); foreach (var (b, i) in at.Select((b, i) => (b, i))) if (Grab(b, i) is { } f) res.Add((b, f));
+            var res = new List<(Box, Frame)>(); foreach (var (b, i) in at.Select((b, i) => (b, i))) if (Grab(b, i) is { } f) { Under(b, f); res.Add((b, f)); }
             return res;
         }
         finally { SetThreadDpiAwarenessContext(old); }
@@ -196,7 +199,81 @@ public sealed class ScreenEyes : IEyes
         finally { SelectObject(dc, was); DeleteObject(bmp); DeleteDC(dc); ReleaseDC(0, screen); }
     }
 
+    // ---------- מה שמתחת לכיסוי ----------
+    /// <summary>לאבחון: כמה כיסויים היו על המסך, ומה נראה במקומם.</summary>
+    public string Note { get; private set; } = "";
+
+    /// <summary>
+    /// ברוב המחשבים הכיסוי לא מופיע בצילום. כשהוא כן מופיע (או נראה כחור שחור), אי אפשר לדעת ממנו אם התמונה עוד שם,
+    /// ולכן מבקשים מ-Windows את התוכן של החלון שמתחתיו.
+    /// </summary>
+    void Under(Box screen, Frame f)
+    {
+        var notes = new List<string>(); var windows = new Dictionary<nint, (Box At, Frame Px)?>();
+        for (nint h = 0; (h = FindWindowExW(0, h, null, PictureCover.Name_)) != 0;)
+        {
+            if (!IsWindowVisible(h) || !GetWindowRect(h, out var r)) continue;
+            var at = Box.Of(Math.Max(r.L, screen.X), Math.Max(r.T, screen.Y), Math.Min(r.R, screen.Right), Math.Min(r.B, screen.Bottom)); if (at.W <= 0 || at.H <= 0) continue;
+            var (own, black) = Looks(f, at with { X = at.X - screen.X, Y = at.Y - screen.Y });
+            if (own < 0.85 && black < 0.98) { notes.Add($"seen through ({own:F2},{black:F2})"); continue; }
+            var below = Below(at); if (below == 0) { notes.Add("no window below"); continue; }
+            if (!windows.TryGetValue(below, out var content)) windows[below] = content = Content(below);
+            if (content is not { } c) { notes.Add("no content"); continue; }
+            var part = Box.Of(Math.Max(at.X, c.At.X), Math.Max(at.Y, c.At.Y), Math.Min(at.Right, c.At.Right), Math.Min(at.Bottom, c.At.Bottom)); if (part.W <= 0 || part.H <= 0) continue;
+            for (int y = part.Y; y < part.Bottom; y++) Buffer.BlockCopy(c.Px.Px, ((y - c.At.Y) * c.At.W + part.X - c.At.X) * 4, f.Px, ((y - screen.Y) * f.W + part.X - screen.X) * 4, part.W * 4);
+            var (_, empty) = Looks(f, part with { X = part.X - screen.X, Y = part.Y - screen.Y }); notes.Add($"from window ({own:F2},{black:F2}) empty {empty:F2}");
+        }
+        Note = string.Join(", ", notes);
+    }
+
+    static (double Own, double Black) Looks(Frame f, Box b)
+    {
+        int own = 0, black = 0, all = 0;
+        for (int y = b.Y + 2; y < b.Bottom - 2; y += 5) for (int x = b.X + 2; x < b.Right - 2; x += 5)
+        {
+            int i = (y * f.W + x) * 4; int bl = f.Px[i], g = f.Px[i + 1], r = f.Px[i + 2]; all++;
+            if (Math.Abs(bl - PictureCover.B) < 6 && Math.Abs(g - PictureCover.G) < 6 && Math.Abs(r - PictureCover.R) < 6) own++; else if (bl + g + r < 6) black++;
+        }
+        return all == 0 ? (0, 0) : ((double)own / all, (double)black / all);
+    }
+
+    /// <summary>החלון העליון שמתחת לכיסוי, שלא שייך ל-Family Guard.</summary>
+    static nint Below(Box at)
+    {
+        nint found = 0; int x = at.X + at.W / 2, y = at.Y + at.H / 2;
+        EnumWindows((h, _) =>
+        {
+            if (!IsWindowVisible(h) || IsIconic(h) || !GetWindowRect(h, out var r) || x < r.L || x >= r.R || y < r.T || y >= r.B) return true;
+            if (((long)GetWindowLongPtrW(h, -20) & 0x20) != 0) return true;                     // חלון שקוף ללחיצות, כמו הכיסוי עצמו
+            if (DwmGetWindowAttribute(h, 14, out int cloaked, 4) == 0 && cloaked != 0) return true;
+            found = h; return false;
+        }, 0);
+        return found;
+    }
+
+    static (Box At, Frame Px)? Content(nint h)
+    {
+        if (!GetWindowRect(h, out var r)) return null; var at = Box.Of(r.L, r.T, r.R, r.B); if (at.W <= 0 || at.H <= 0 || at.Area > 40_000_000) return null;
+        nint screen = GetDC(0), dc = CreateCompatibleDC(screen), bmp = CreateCompatibleBitmap(screen, at.W, at.H), was = SelectObject(dc, bmp);
+        try
+        {
+            if (!PrintWindow(h, dc, 2)) return null;        // PW_RENDERFULLCONTENT
+            SelectObject(dc, was); var f = new Frame(at.W, at.H); var d = new Header { Size = 40, W = at.W, H = -at.H, Planes = 1, Bits = 32 };
+            return GetDIBits(dc, bmp, 0, (uint)at.H, f.Px, ref d, 0) == at.H ? (at, f) : null;
+        }
+        finally { SelectObject(dc, was); DeleteObject(bmp); DeleteDC(dc); ReleaseDC(0, screen); }
+    }
+
     struct Rect { public int L, T, R, B; }
+    delegate bool EachWindow(nint h, nint data);
+    [DllImport("user32", CharSet = CharSet.Unicode)] static extern nint FindWindowExW(nint parent, nint after, string? cls, string? title);
+    [DllImport("user32")] static extern bool IsWindowVisible(nint h);
+    [DllImport("user32")] static extern bool IsIconic(nint h);
+    [DllImport("user32")] static extern bool GetWindowRect(nint h, out Rect r);
+    [DllImport("user32")] static extern bool EnumWindows(EachWindow each, nint data);
+    [DllImport("user32")] static extern nint GetWindowLongPtrW(nint h, int i);
+    [DllImport("user32")] static extern bool PrintWindow(nint h, nint dc, uint flags);
+    [DllImport("dwmapi")] static extern int DwmGetWindowAttribute(nint h, int what, out int value, int size);
     struct Header { public int Size, W, H; public short Planes, Bits; public int Compression, Image, Xp, Yp, Used, Important, Extra; }
     delegate bool EachMonitor(nint m, nint dc, ref Rect r, nint data);
     [DllImport("user32")] static extern bool EnumDisplayMonitors(nint dc, nint clip, EachMonitor each, nint data);
