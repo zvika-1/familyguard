@@ -10,6 +10,8 @@ public sealed class ImageScanner(IImageModel model)
     const int B = 32;
     sealed class Cover { public Box Box; public int Clean; public long Seen; }
     readonly List<Cover> _covers = []; uint[] _last = []; int _w, _h; ImageLevel _level; readonly HashSet<int> _again = [];
+    /// <summary>מה נבדק בסריקה האחרונה. ריק = המסך לא השתנה.</summary>
+    public IReadOnlyList<Box> Checked { get; private set; } = [];
     public int Hidden { get; private set; }         // כמה תמונות הוסתרו מאז ההתחלה
     public IReadOnlyList<Box> Covers => [.. _covers.Select(c => c.Box)];
 
@@ -19,9 +21,9 @@ public sealed class ImageScanner(IImageModel model)
         if (f.W != _w || f.H != _h || level != _level) { (_w, _h, _level) = (f.W, f.H, level); _last = []; _covers.Clear(); _again.Clear(); }
         int bw = (f.W + B - 1) / B, bh = (f.H + B - 1) / B; var sig = Signature(f, bw, bh); var dirty = new bool[bw * bh]; bool any = false;
         for (int i = 0; i < sig.Length; i++) if (_last.Length == 0 || sig[i] != _last[i] || _again.Contains(i)) dirty[i] = any = true;
-        _last = sig; _again.Clear(); if (!any) return Covers;
+        _last = sig; _again.Clear(); Checked = []; if (!any) return Covers;
 
-        var hits = new List<Box>(); var areas = Areas(dirty, bw, bh, f);
+        var hits = new List<Box>(); var areas = Areas(dirty, bw, bh, f); Checked = areas;
         foreach (var a in areas)
             foreach (var (scale, last) in Scales(f, a))
                 foreach (var hit in model.Find(f, a, scale))

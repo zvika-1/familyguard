@@ -90,6 +90,14 @@ public sealed class ImageGuard(Controller c)
                 s.AppendLine($"screen {at.W}x{at.H} at {at.X},{at.Y}; brightness {f.Px.Where((_, i) => i % 401 == 0).Average(b => (double)b):F0}; {ms} ms; covers {string.Join(" ", covers.Select(b => $"{b.X},{b.Y},{b.W}x{b.H}"))}");
                 foreach (var scale in new[] { 1, 0.5, 0.25 }) s.AppendLine($"  {scale}: " + string.Join(" ", m.Find(f, new(0, 0, f.W, f.H), scale).OrderByDescending(h => h.Score).Take(6).Select(h => $"{h.Part}:{h.Score:F2}@{h.Box.X},{h.Box.Y}")));
             }
+            // מסך עומד לא אמור להיבדק שוב ושוב
+            var eyes = OpenEyes(); var all = new Dictionary<Box, ImageScanner>();
+            for (int i = 0; i < 20; i++, Thread.Sleep(200))
+                foreach (var (at, f) in eyes.Look())
+                {
+                    if (!all.TryGetValue(at, out var one)) all[at] = one = new(m);
+                    one.Scan(f, ImageLevel.Modest, Environment.TickCount64); if (i > 0 && one.Checked.Count > 0) s.AppendLine($"  look {i} changed: " + string.Join(" ", one.Checked.Select(b => $"{b.X},{b.Y},{b.W}x{b.H}")) + $"; covers {one.Covers.Count}");
+                }
             return s.ToString();
         }
         catch (Exception e) { return e.ToString(); }

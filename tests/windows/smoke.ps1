@@ -190,9 +190,10 @@ $covers = 'Add-Type -Name C -Namespace W -MemberDefinition ''public delegate boo
 KidRun 'fg7' $chrome '--no-first-run --no-default-browser-check --start-maximized --user-data-dir=C:\fgtmp\chrome file:///C:/fgtmp/pics.html'
 $k = $null; Check (WaitFor 25 { $script:k = KidDo $covers; @($script:k.list).Count -gt 0 }) 'unsuitable picture is hidden'; "note: covers $($k.list -join ' | ')"
 Shot 'windows-pictures'
+function Look { Remove-Item C:\fgtmp\look.txt -ErrorAction SilentlyContinue; KidRun 'fg8' "$env:ProgramFiles\FamilyGuard\FamilyGuard.App.exe" '--check-images C:\fgtmp\look.txt'; WaitFor 30 { Test-Path C:\fgtmp\look.txt } | Out-Null; Start-Sleep 1; Get-Content C:\fgtmp\look.txt -ErrorAction SilentlyContinue | ForEach-Object { "note: look $_" | Out-Host } }
 if (@($k.list).Count -eq 0) {
   "note: files $((Get-Item C:\fgtmp\man.jpg, C:\fgtmp\plain.jpg -ErrorAction SilentlyContinue).Length -join ' '); chrome '$(KidDo '"$((Get-Process chrome | Where-Object MainWindowTitle).MainWindowTitle)"')'"
-  KidRun 'fg8' "$env:ProgramFiles\FamilyGuard\FamilyGuard.App.exe" '--check-images C:\fgtmp\look.txt'; WaitFor 20 { Test-Path C:\fgtmp\look.txt } | Out-Null; Start-Sleep 1; Get-Content C:\fgtmp\look.txt -ErrorAction SilentlyContinue | ForEach-Object { "note: look $_" }
+  Look
   Add-Type -A System.Drawing; $i = [Drawing.Image]::FromFile('C:\fgtmp\windows-pictures.png'); $j = New-Object Drawing.Bitmap $i, 480, ([int](480 * $i.Height / $i.Width)); $ms = New-Object IO.MemoryStream; $j.Save($ms, [Drawing.Imaging.ImageFormat]::Jpeg); "note: shot64 $([Convert]::ToBase64String($ms.ToArray()))"
 }
 Start-Sleep 4; $k2 = KidDo $covers; "note: covers later $($k2.list -join ' | ')"
@@ -201,7 +202,7 @@ Check ("$($k2.list)" -match 'aff=17') 'cover is invisible to our own capture'; C
 Check ("$($k2.list)" -match ',(\d+)x(\d+) ' -and [int]$Matches[2] -ge 355 -and [int]$Matches[2] -le 480) 'cover fits the picture'
 $p = (Parent @{ Cmd = 'view' }).Parent; Check (-not $p.ImageProblem) "picture filter reports it works $($p.ImageProblem)"
 Check (WaitFor 15 { (Parent @{ Cmd = 'view' }).Parent.State.Usage.dan.PSObject.Properties.Value.Images -ge 1 }) 'hidden pictures are counted'
-$app = Get-Process FamilyGuard.App -IncludeUserName | Where-Object UserName -like '*\fgfam' | Select-Object -First 1; $c1 = $app.TotalProcessorTime.TotalSeconds; Start-Sleep 6; $app.Refresh(); $load = [Math]::Round(($app.TotalProcessorTime.TotalSeconds - $c1) / 6 * 100); "note: app cpu on a still page $load% of one core, memory $([Math]::Round($app.WorkingSet64 / 1MB)) MB"; Check ($load -lt 40) 'a still page costs little'
+$app = Get-Process FamilyGuard.App -IncludeUserName | Where-Object UserName -like '*\fgfam' | Select-Object -First 1; $c1 = $app.TotalProcessorTime.TotalSeconds; Start-Sleep 6; $app.Refresh(); $load = [Math]::Round(($app.TotalProcessorTime.TotalSeconds - $c1) / 6 * 100); "note: app cpu on a still page $load% of one core, memory $([Math]::Round($app.WorkingSet64 / 1MB)) MB"; Check ($load -lt 15) 'a still page costs little'; if ($load -ge 15) { Look }
 Check (Parent @{ Cmd = 'grant'; UserId = 'dan'; Kind = 'Images'; Minutes = 15 }).Ok 'parent allows pictures for a while'
 Check (WaitFor 15 { @((KidDo $covers).list).Count -eq 0 }) 'the cover is gone'
 Get-Process chrome -IncludeUserName -ErrorAction SilentlyContinue | Where-Object UserName -like '*\fgfam' | Stop-Process -Force -ErrorAction SilentlyContinue
